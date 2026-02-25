@@ -1,0 +1,462 @@
+// src/hooks/useDashboardData.js
+import { useState, useEffect, useMemo } from 'react'
+import { getDadosMensais, getEstatisticas, getEstruturalDesempenho } from '../services/dashboardService'
+
+export function useDashboardData() {
+  const [dadosBrutos, setDadosBrutos]                       = useState([])
+  const [dadosEstatisticasBrutos, setDadosEstatisticasBrutos] = useState([])
+  const [dadosEstruturaisBrutos, setDadosEstruturaisBrutos]   = useState([])
+  const [loading, setLoading]             = useState(true)
+  const [loadingEstruturais, setLoadingEstruturais] = useState(false)
+  const [error, setError]                 = useState(null)
+
+  // ── Filtros de dimensão — arrays para multi-select ────────────────────────
+  const [tipologiasSel,      setTipologiasSel]      = useState([])
+  const [gestoresSel,        setGestoresSel]        = useState([])
+  const [clustersSel,        setClustersSel]        = useState([])
+  const [empreendimentosSel, setEmpreendimentosSel] = useState([])
+
+  // ── Filtro de período (só afeta a tabela) — array para multi-select ──────
+  const [periodos, setPeriodos] = useState(['todos'])
+
+  // ── Filtro de período customizado (de/até em YYYY-MM) ─────────────────────
+  const [customRange, setCustomRange] = useState({ start: '', end: '' })
+
+  // ── Carrega todos os dados uma única vez ──────────────────────────────────
+  useEffect(() => {
+    setLoading(true)
+    Promise.all([getDadosMensais({}), getEstatisticas()])
+      .then(([mensal, stats]) => {
+        setDadosBrutos(mensal)
+        setDadosEstatisticasBrutos(stats)
+        setLoading(false)
+      })
+      .catch(err => { setError(err.message); setLoading(false) })
+  }, [])
+
+  // Lazy load — só busca ao clicar em "Análise de Desempenho" (ou prefetch automático)
+  const carregarEstruturais = useMemo(() => {
+    const _state = { iniciado: false }
+    return () => {
+      if (_state.iniciado) return
+      _state.iniciado = true
+      setLoadingEstruturais(true)
+      getEstruturalDesempenho()
+        .then(data => { setDadosEstruturaisBrutos(data); setLoadingEstruturais(false) })
+        .catch(() => setLoadingEstruturais(false))
+    }
+  }, [])
+
+  // Background prefetch — dispara 300ms após o dashboard principal carregar
+  // Assim quando o usuário clicar em "Análise de Desempenho" os dados já estão prontos
+  useEffect(() => {
+    if (loading) return
+    const timer = setTimeout(() => carregarEstruturais(), 300)
+    return () => clearTimeout(timer)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading])
+
+  // ── Handlers — toggle add/remove de cada dimensão ─────────────────────────
+  const handlers = useMemo(() => {
+    const makeToggle = (setter) => (val, multi) => {
+      if (!val) return                         // clicou em "todos"
+      setter(prev => {
+        if (!multi) {
+          // modo single: alterna entre [val] e []
+          return prev.length === 1 && prev[0] === val ? [] : [val]
+        }
+        // modo multi: adiciona ou remove
+        return prev.includes(val) ? prev.filter(x => x !== val) : [...prev, val]
+      })
+    }
+
+    const togglePeriodo = (val, multi) => {
+      if (!val || val === 'todos' || val === '6m' || val === '12m') {
+        // base options: always single-select, replace everything
+        setPeriodos([val || 'todos'])
+      } else {
+        // year-based options
+        if (!multi) {
+          setPeriodos(prev =>
+            prev.length === 1 && prev[0] === val ? ['todos'] : [val]
+          )
+        } else {
+          setPeriodos(prev => {
+            if (prev.includes(val)) {
+              const next = prev.filter(x => x !== val)
+              return next.length === 0 ? ['todos'] : next
+            }
+            // remove base options when adding a year
+            const sem = prev.filter(x => x !== 'todos' && x !== '6m' && x !== '12m')
+            return [...sem, val]
+          })
+        }
+      }
+    }
+
+    return {
+      toggleTipologia:      makeToggle(setTipologiasSel),
+      toggleGestor:         makeToggle(setGestoresSel),
+      toggleCluster:        makeToggle(setClustersSel),
+      toggleEmpreendimento: makeToggle(setEmpreendimentosSel),
+      togglePeriodo,
+      setCustomRange,
+      limparFiltros: () => {
+        setTipologiasSel([])
+        setGestoresSel([])
+        setClustersSel([])
+        setEmpreendimentosSel([])
+        setPeriodos(['todos'])
+        setCustomRange({ start: '', end: '' })
+      },
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // ── Estatísticas — estrutura pivotada por dimensao_tipo/dimensao_valor ───
+  const dadosEstatisticasFiltrados = dadosEstatisticasBrutos
+
+  // ── Dados estruturais — filtrados pelas dimensões ativas ─────────────────
+  const dadosEstruturais = useMemo(() => {
+    return dadosEstruturaisBrutos.filter(row => {
+      if (tipologiasSel.length      && !tipologiasSel.includes(row.vertical))              return false
+      if (gestoresSel.length        && !gestoresSel.includes(row.gestor))                  return false
+      if (clustersSel.length        && !clustersSel.includes(row.cluster))                 return false
+      if (empreendimentosSel.length && !empreendimentosSel.includes(row.nome_empreendimento)) return false
+      return true
+    })
+  }, [dadosEstruturaisBrutos, tipologiasSel, gestoresSel, clustersSel, empreendimentosSel])
+
+  // ── Filtragem client-side por dimensão ───────────────────────────────────
+  const dadosFiltrados = useMemo(() => {
+    return dadosBrutos.filter(row => {
+      if (tipologiasSel.length      && !tipologiasSel.includes(row.tipologia))              return false
+      if (gestoresSel.length        && !gestoresSel.includes(row.gestor))                  return false
+      if (clustersSel.length        && !clustersSel.includes(row.cluster))                 return false
+      if (empreendimentosSel.length && !empreendimentosSel.includes(row.nome_empreendimento)) return false
+      return true
+    })
+  }, [dadosBrutos, tipologiasSel, gestoresSel, clustersSel, empreendimentosSel])
+
+  // ── Opções bidirecionais — cada dimensão filtrada pelas OUTRAS ativadas ───
+  const filtrosDisponiveis = useMemo(() => {
+    const opts = (excluirDim, mapFn) => {
+      const base = dadosBrutos.filter(row => {
+        if (excluirDim !== 'tipologia'      && tipologiasSel.length      && !tipologiasSel.includes(row.tipologia))              return false
+        if (excluirDim !== 'gestor'         && gestoresSel.length        && !gestoresSel.includes(row.gestor))                  return false
+        if (excluirDim !== 'cluster'        && clustersSel.length        && !clustersSel.includes(row.cluster))                 return false
+        if (excluirDim !== 'empreendimento' && empreendimentosSel.length && !empreendimentosSel.includes(row.nome_empreendimento)) return false
+        return true
+      })
+      return [...new Set(base.map(mapFn).filter(Boolean))].sort()
+    }
+
+    return {
+      tipologias:      opts('tipologia',      r => r.tipologia),
+      gestores:        opts('gestor',         r => r.gestor),
+      clusters:        opts('cluster',        r => r.cluster),
+      empreendimentos: opts('empreendimento', r => r.nome_empreendimento),
+    }
+  }, [dadosBrutos, tipologiasSel, gestoresSel, clustersSel, empreendimentosSel])
+
+  // ── Agrega dados filtrados por mês ───────────────────────────────────────
+  const dadosPorMes = useMemo(() => {
+    const agrupado = {}
+
+    dadosFiltrados.forEach(row => {
+      const mes = row.competencia
+      if (!agrupado[mes]) {
+        agrupado[mes] = {
+          competencia:                 mes,
+          tipo_registro:               row.tipo_registro,
+          vencido_mensal:              0,
+          boletado_mensal:             0,
+          recebido_total_mes:          0,
+          recebido_em_dia_mes:         0,
+          recebido_antecipado:         0,
+          antecipado_meses_anteriores: 0,
+          recebido_distratos:          0,
+          recebido_recuperacao:        0,
+          inadimplencia_mes:           0,
+          vencimento_acumulado:              0,
+          inadimplencia_acumulada:           0,
+          vencimento_ativo_acumulado:        0,
+          recebido_total_acumulado:          0,
+          recebido_em_dia_acumulado:         0,
+          recebido_recuperacao_acumulado:    0,
+          recebido_antecipado_acumulado:     0,
+          recebido_distratos_acumulado:      0,
+        }
+      }
+
+      const m = agrupado[mes]
+      if (row.tipo_registro === 'historico') m.tipo_registro = 'historico'
+
+      m.vencido_mensal              += row.vencido_mensal              || 0
+      m.boletado_mensal             += row.boletado_mensal             || 0
+      m.recebido_total_mes          += row.recebido_total_mes          || 0
+      m.recebido_em_dia_mes         += row.recebido_em_dia_mes         || 0
+      m.recebido_antecipado         += row.recebido_antecipado         || 0
+      m.antecipado_meses_anteriores += row.antecipado_meses_anteriores || 0
+      m.recebido_distratos          += row.recebido_distratos          || 0
+      m.recebido_recuperacao        += row.recebido_recuperacao        || 0
+      m.inadimplencia_mes           += row.inadimplencia_mes           || 0
+      m.vencimento_acumulado              += row.vencimento_acumulado              || 0
+      m.inadimplencia_acumulada           += row.inadimplencia_acumulada           || 0
+      m.vencimento_ativo_acumulado        += row.vencimento_ativo_acumulado        || 0
+      m.recebido_total_acumulado          += row.recebido_total_acumulado          || 0
+      m.recebido_em_dia_acumulado         += row.recebido_em_dia_acumulado         || 0
+      m.recebido_recuperacao_acumulado    += row.recebido_recuperacao_acumulado    || 0
+      m.recebido_antecipado_acumulado     += row.recebido_antecipado_acumulado     || 0
+      m.recebido_distratos_acumulado      += row.recebido_distratos_acumulado      || 0
+    })
+
+    return Object.values(agrupado)
+      .map(mes => ({
+        ...mes,
+        pct_inadimplencia_mes: mes.vencido_mensal > 0
+          ? (mes.inadimplencia_mes / mes.vencido_mensal) * 100 : 0,
+        pct_adimplencia_mes: mes.vencido_mensal > 0
+          ? (mes.recebido_em_dia_mes / mes.vencido_mensal) * 100 : 0,
+        pct_inadimplencia_acumulada: mes.vencimento_acumulado > 0
+          ? (mes.inadimplencia_acumulada / mes.vencimento_acumulado) * 100 : 0,
+        pct_inadimplencia_acumulada_ativa: mes.vencimento_ativo_acumulado > 0
+          ? (mes.inadimplencia_acumulada / mes.vencimento_ativo_acumulado) * 100 : 0,
+      }))
+      .sort((a, b) => new Date(a.competencia) - new Date(b.competencia))
+  }, [dadosFiltrados])
+
+  // ── dadosPorMesTela — filtrado por período (somente para a tabela) ─────────
+  const dadosPorMesTela = useMemo(() => {
+    // Intervalo customizado tem prioridade sobre presets
+    if (customRange.start && customRange.end) {
+      const s = customRange.start
+      const e = customRange.end
+      return dadosPorMes.filter(m => {
+        const ym = m.competencia.slice(0, 7)
+        return ym >= s && ym <= e
+      })
+    }
+
+    const hist = dadosPorMes.filter(m => m.tipo_registro === 'historico')
+    const fut  = dadosPorMes.filter(m => m.tipo_registro === 'futuro')
+
+    let histTela = hist
+
+    // "Todos": mostra projetados até o fim do ano seguinte ao ano de fechamento
+    // Ex: fechamento jan/26 → mostra projetados até dez/27
+    const closingYear = hist.length > 0
+      ? parseInt(hist[hist.length - 1].competencia.slice(0, 4))
+      : new Date().getFullYear()
+    let futTela = fut.filter(m => parseInt(m.competencia.slice(0, 4)) <= closingYear + 1)
+
+    if (!periodos.includes('todos')) {
+      if (periodos.includes('6m')) {
+        histTela = hist.slice(-6)
+        futTela  = []
+      } else if (periodos.includes('12m')) {
+        histTela = hist.slice(-12)
+        futTela  = []
+      } else {
+        // ano(s) selecionado(s) — pode ser multi
+        const matchAno = m => {
+          const ano = m.competencia.slice(0, 4)
+          return periodos.some(p => p === '2028+' ? Number(ano) >= 2028 : p === ano)
+        }
+        histTela = hist.filter(matchAno)
+        futTela  = fut.filter(matchAno)
+      }
+    }
+
+    return [...histTela, ...futTela]
+  }, [dadosPorMes, periodos, customRange])
+
+  // ── Metricas para os cards — sempre sobre todos os meses históricos ────────
+  const metricas = useMemo(() => {
+    const hist = dadosPorMes.filter(m => m.tipo_registro === 'historico')
+    const fut  = dadosPorMes.filter(m => m.tipo_registro === 'futuro')
+    if (hist.length === 0) return null
+
+    const n      = hist.length
+    const ultimo = hist[n - 1]
+    const penult = n > 1 ? hist[n - 2] : null
+
+    const delta = (a, b) => b != null && b > 0 ? ((a - b) / b) * 100 : null
+
+    // ── Breakdown por ano (histórico) ──────────────────────────────────────
+    const gruposAno = {}
+    hist.forEach(m => {
+      const ano = m.competencia.slice(0, 4)
+      if (!gruposAno[ano]) gruposAno[ano] = []
+      gruposAno[ano].push(m)
+    })
+
+    const porAno = {}
+    Object.entries(gruposAno).forEach(([ano, meses]) => {
+      const nA       = meses.length
+      const totV     = meses.reduce((s, m) => s + m.vencido_mensal, 0)
+      const totB     = meses.reduce((s, m) => s + m.boletado_mensal, 0)
+      const totR     = meses.reduce((s, m) => s + m.recebido_total_mes, 0)
+      const totI     = meses.reduce((s, m) => s + m.pct_inadimplencia_acumulada, 0)
+      const totImes  = meses.reduce((s, m) => s + m.pct_inadimplencia_mes, 0)
+      const eficM    = meses.filter(m => m.boletado_mensal > 0)
+      const mediaEfic = eficM.length > 0
+        ? eficM.reduce((s, m) => s + (m.recebido_em_dia_mes + m.recebido_recuperacao) / m.boletado_mensal * 100, 0) / eficM.length
+        : null
+      porAno[ano]  = {
+        nMeses:              nA,
+        mediaVencido:        totV / nA,
+        mediaBoletado:       totB / nA,
+        mediaRecebido:       totR / nA,
+        mediaInadimpl:       totI / nA,
+        mediaInadimplMensal: totImes / nA,
+        mediaEficiencia:     mediaEfic,
+        totalVencido:        totV,
+        totalBoletado:       totB,
+        totalRecebido:       totR,
+        projetado:           false,
+      }
+    })
+
+    // Adiciona anos futuros como "projetado"
+    const gruposFut = {}
+    fut.forEach(m => {
+      const ano = m.competencia.slice(0, 4)
+      if (!gruposFut[ano]) gruposFut[ano] = []
+      gruposFut[ano].push(m)
+    })
+    Object.entries(gruposFut).forEach(([ano, meses]) => {
+      if (!porAno[ano]) {
+        const nA   = meses.length
+        const totV = meses.reduce((s, m) => s + m.vencido_mensal, 0)
+        porAno[ano] = {
+          nMeses: nA, mediaVencido: totV / nA, mediaRecebido: null,
+          mediaInadimpl: null, totalVencido: totV, totalRecebido: null,
+          projetado: true,
+        }
+      }
+    })
+
+    // ── Para o ano de fechamento, combinar hist + proj (realizado + projetado) ──
+    const closeYear = ultimo.competencia.slice(0, 4)
+    if (gruposFut[closeYear] && gruposAno[closeYear]) {
+      const histM = gruposAno[closeYear]
+      const futM  = gruposFut[closeYear]
+      const all   = [...histM, ...futM]
+      const nA    = all.length
+      const totV  = all.reduce((s, m) => s + m.vencido_mensal, 0)
+      const totB  = all.reduce((s, m) => s + m.boletado_mensal, 0)
+      const totR  = histM.reduce((s, m) => s + m.recebido_total_mes, 0)
+      const totI    = histM.reduce((s, m) => s + m.pct_inadimplencia_acumulada, 0)
+      const totImes = histM.reduce((s, m) => s + m.pct_inadimplencia_mes, 0)
+      const eficM = histM.filter(m => m.boletado_mensal > 0)
+      const mediaEfic = eficM.length > 0
+        ? eficM.reduce((s, m) => s + (m.recebido_em_dia_mes + m.recebido_recuperacao) / m.boletado_mensal * 100, 0) / eficM.length
+        : null
+      porAno[closeYear] = {
+        nMeses:              nA,
+        mediaVencido:        totV / nA,
+        mediaBoletado:       totB / nA,
+        mediaRecebido:       histM.length > 0 ? totR / histM.length : null,
+        mediaInadimpl:       histM.length > 0 ? totI / histM.length : null,
+        mediaInadimplMensal: histM.length > 0 ? totImes / histM.length : null,
+        mediaEficiencia:     mediaEfic,
+        totalVencido:        totV,
+        totalBoletado:       totB,
+        totalRecebido:       totR,
+        projetado:           false,
+      }
+    }
+
+    // ── Alertas de performance ─────────────────────────────────────────────
+    const alertas = []
+    const inadim  = ultimo.pct_inadimplencia_acumulada
+
+    // Tendência de alta — 3 meses consecutivos
+    if (n >= 3) {
+      const [a, b, c] = hist.slice(-3).map(m => m.pct_inadimplencia_acumulada)
+      if (a < b && b < c)
+        alertas.push({ tipo: 'danger', msg: `Inadimplência acumulada em alta há 3 meses consecutivos (${a.toFixed(1)}% → ${b.toFixed(1)}% → ${c.toFixed(1)}%)` })
+    }
+
+    // Níveis críticos
+    if (inadim > 10)
+      alertas.push({ tipo: 'danger', msg: `Inadimplência CRÍTICA: ${inadim.toFixed(1)}% — acima do limite de 10%` })
+    else if (inadim > 5)
+      alertas.push({ tipo: 'warning', msg: `Inadimplência em zona de atenção: ${inadim.toFixed(1)}% (meta: abaixo de 5%)` })
+
+    // Eficiência de cobrança — (Recebido em dia + Recuperação) / Boletado
+    const eficiencia = ultimo.boletado_mensal > 0
+      ? ((ultimo.recebido_em_dia_mes + ultimo.recebido_recuperacao) / ultimo.boletado_mensal) * 100 : 0
+    const eficienciaAnterior = penult && penult.boletado_mensal > 0
+      ? ((penult.recebido_em_dia_mes + penult.recebido_recuperacao) / penult.boletado_mensal) * 100 : null
+    if (eficiencia < 70)
+      alertas.push({ tipo: 'danger', msg: `Eficiência de cobrança CRÍTICA no último mês: ${eficiencia.toFixed(1)}% (abaixo de 70%)` })
+    else if (eficiencia < 85)
+      alertas.push({ tipo: 'warning', msg: `Eficiência de cobrança em queda: ${eficiencia.toFixed(1)}%` })
+
+    const totalBoletadoFuturo = fut.reduce((s, m) => s + (m.boletado_mensal || 0), 0)
+
+    // Médias históricas — panorama de toda a vida do projeto
+    const inadimplenciaMediaMensal = hist.length > 0
+      ? hist.reduce((s, m) => s + (m.pct_inadimplencia_mes || 0), 0) / hist.length
+      : 0
+
+    const sumBolHist = hist.reduce((s, m) => s + (m.boletado_mensal || 0), 0)
+    const sumRecHist = hist.reduce((s, m) => s + ((m.recebido_em_dia_mes || 0) + (m.recebido_recuperacao || 0)), 0)
+    const eficienciaMediaHistorica = sumBolHist > 0 ? (sumRecHist / sumBolHist) * 100 : 0
+
+    return {
+      totalVencido:              ultimo.vencimento_acumulado,
+      totalRecebido:             ultimo.recebido_total_acumulado - (ultimo.recebido_distratos_acumulado || 0),
+      totalRecebidoGross:        ultimo.recebido_total_acumulado,
+      totalBoletadoFuturo,
+      inadimplenciaAcumulada:    inadim,
+      inadimplenciaMes:          ultimo.pct_inadimplencia_mes,
+      inadimplenciaMediaMensal,
+      eficienciaCobranca:        eficiencia,
+      eficienciaMediaHistorica,
+      deltaVencido:           delta(ultimo.vencido_mensal,              penult?.vencido_mensal),
+      deltaRecebido:          delta(ultimo.recebido_total_mes,          penult?.recebido_total_mes),
+      deltaInadimplencia:     delta(inadim,                             penult?.pct_inadimplencia_acumulada),
+      deltaEficiencia:        delta(eficiencia,                         eficienciaAnterior),
+      porAno,
+      competenciaUltimo:  ultimo.competencia,
+      competenciaAnterior: penult?.competencia ?? null,
+      nMeses:             n,
+      alertas,
+    }
+  }, [dadosPorMes])
+
+  // ── Dimensões ativas no dadosFiltrados — base para cruzar filtros na tabela analítica ──
+  const dimensoesAtivas = useMemo(() => ({
+    gestores:        [...new Set(dadosFiltrados.map(r => r.gestor).filter(Boolean))],
+    clusters:        [...new Set(dadosFiltrados.map(r => r.cluster).filter(Boolean))],
+    empreendimentos: [...new Set(dadosFiltrados.map(r => r.nome_empreendimento).filter(Boolean))],
+    tipologias:      [...new Set(dadosFiltrados.map(r => r.tipologia).filter(Boolean))],
+  }), [dadosFiltrados])
+
+  return {
+    dadosPorMes,
+    dadosPorMesTela,
+    dadosEstatisticasFiltrados,
+    dadosEstruturais,
+    dimensoesAtivas,
+    metricas,
+    filtrosDisponiveis,
+    filtros: {
+      tipologias:      tipologiasSel,
+      gestores:        gestoresSel,
+      clusters:        clustersSel,
+      empreendimentos: empreendimentosSel,
+      periodos,
+      customRange,
+    },
+    handlers,
+    totalMeses: dadosPorMes.filter(m => m.tipo_registro === 'historico').length,
+    loading,
+    loadingEstruturais,
+    carregarEstruturais,
+    error,
+  }
+}
