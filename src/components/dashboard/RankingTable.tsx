@@ -1,16 +1,16 @@
 import { useState } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { empreendimentos, type Vertical, type Empreendimento } from "@/data/mockData";
-import { ArrowUp, ArrowDown, Minus, TrendingUp, TrendingDown, ArrowRight } from "lucide-react";
+import { ArrowUp, ArrowDown, Minus, TrendingUp, TrendingDown, ArrowRight, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const tierColors: Record<string, string> = {
-  A: "bg-success/15 text-success border-success/30",
-  B: "bg-primary/15 text-primary border-primary/30",
-  C: "bg-warning/15 text-warning border-warning/30",
-  D: "bg-destructive/15 text-destructive border-destructive/30",
+  A: "bg-success/10 text-success border-success/20",
+  B: "bg-primary/10 text-primary border-primary/20",
+  C: "bg-warning/10 text-warning border-warning/20",
+  D: "bg-destructive/10 text-destructive border-destructive/20",
 };
 
 const verticals: (Vertical | "Todas")[] = ["Todas", "Ativo de Renda", "Condomínio", "Incorporação", "Loteamento", "Multipropriedade"];
@@ -34,12 +34,8 @@ const RankingTable = () => {
   });
 
   const handleSort = (key: keyof Empreendimento) => {
-    if (sortBy === key) {
-      setSortDir(d => d === "asc" ? "desc" : "asc");
-    } else {
-      setSortBy(key);
-      setSortDir("asc");
-    }
+    if (sortBy === key) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortBy(key); setSortDir("asc"); }
   };
 
   return (
@@ -47,24 +43,26 @@ const RankingTable = () => {
       <CardHeader className="pb-3">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <CardTitle className="text-sm font-bold text-foreground">Ranking de Inadimplência</CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">{sorted.length} empreendimentos · Jan/26</p>
+            <CardTitle className="text-sm font-bold text-foreground">Tabela Mensal Detalhada</CardTitle>
+            <p className="text-xs text-muted-foreground mt-0.5">Fechamento: Jan/26 · {sorted.length} empreendimentos</p>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {verticals.map(v => (
-              <button
-                key={v}
-                onClick={() => setSelectedVertical(v)}
-                className={cn(
-                  "px-3 py-1 rounded-full text-[11px] font-semibold transition-all",
-                  selectedVertical === v
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "bg-secondary text-muted-foreground hover:bg-accent"
-                )}
-              >
-                {v}
-              </button>
-            ))}
+          <div className="flex items-center gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {verticals.map(v => (
+                <button
+                  key={v}
+                  onClick={() => setSelectedVertical(v)}
+                  className={cn(
+                    "px-3 py-1 rounded-full text-[11px] font-medium transition-all",
+                    selectedVertical === v
+                      ? "bg-foreground text-background shadow-sm"
+                      : "bg-muted text-muted-foreground hover:bg-accent"
+                  )}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </CardHeader>
@@ -72,40 +70,45 @@ const RankingTable = () => {
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
-              <TableRow className="bg-muted/50 hover:bg-muted/50">
-                <TableHead className="text-[10px] font-bold uppercase tracking-wider min-w-[180px]">Empreendimento</TableHead>
-                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-center">Vertical</TableHead>
-                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-center">Tier</TableHead>
-                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-center cursor-pointer hover:text-primary" onClick={() => handleSort("inadimpMensal")}>
-                  % Inadimp {sortBy === "inadimpMensal" && (sortDir === "asc" ? "↑" : "↓")}
+              <TableRow className="hover:bg-transparent border-b-2">
+                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground min-w-[180px]">Empreendimento</TableHead>
+                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground text-center">Vertical</TableHead>
+                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground text-center">Tier</TableHead>
+                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground text-center cursor-pointer hover:text-foreground transition-colors" onClick={() => handleSort("inadimpMensal")}>
+                  Inadimpl. % {sortBy === "inadimpMensal" && (sortDir === "asc" ? "↑" : "↓")}
                 </TableHead>
-                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-center cursor-pointer hover:text-primary" onClick={() => handleSort("varMoM")}>
+                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground text-center cursor-pointer hover:text-foreground transition-colors" onClick={() => handleSort("varMoM")}>
                   Var. MoM {sortBy === "varMoM" && (sortDir === "asc" ? "↑" : "↓")}
                 </TableHead>
-                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-center">U6M</TableHead>
-                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-center">Tendência</TableHead>
-                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-center">Mov.</TableHead>
-                <TableHead className="text-[10px] font-bold uppercase tracking-wider">Gestor</TableHead>
+                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground text-center">U6M</TableHead>
+                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground text-center">Tendência</TableHead>
+                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground text-center">Mov.</TableHead>
+                <TableHead className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Gestor</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {sorted.map((e) => (
                 <TableRow key={e.id} className="hover:bg-muted/30 transition-colors">
-                  <TableCell className="font-medium text-xs py-3">{e.nome}</TableCell>
+                  <TableCell className="font-medium text-xs py-3.5">{e.nome}</TableCell>
                   <TableCell className="text-center">
                     <span className="text-[10px] text-muted-foreground">{e.vertical}</span>
                   </TableCell>
                   <TableCell className="text-center">
-                    <Badge variant="outline" className={cn("text-[10px] font-bold px-2 py-0", tierColors[e.tier])}>
+                    <Badge variant="outline" className={cn("text-[10px] font-bold px-2 py-0 border", tierColors[e.tier])}>
                       {e.tier}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-center">
-                    <span className="font-mono text-xs font-bold">{e.inadimpMensal.toFixed(1)}%</span>
+                    <span className={cn(
+                      "font-mono text-xs font-bold",
+                      e.inadimpMensal > 10 ? "text-destructive" : e.inadimpMensal > 7 ? "text-warning" : "text-foreground"
+                    )}>
+                      {e.inadimpMensal.toFixed(2)}%
+                    </span>
                   </TableCell>
                   <TableCell className="text-center">
                     <span className={cn(
-                      "font-mono text-xs font-bold",
+                      "font-mono text-xs font-semibold",
                       e.varMoM < 0 ? "text-success" : e.varMoM > 0 ? "text-destructive" : "text-muted-foreground"
                     )}>
                       {e.varMoM > 0 ? "+" : ""}{e.varMoM.toFixed(1)}pp
