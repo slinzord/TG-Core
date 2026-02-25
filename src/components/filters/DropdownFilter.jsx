@@ -154,3 +154,7 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
               </CommandList>
             </Command>
         </PopoverContent>
+      </Popover>
+    </div>
+  )
+}
