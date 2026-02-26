@@ -21,6 +21,7 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
   const [multi, setMulti] = React.useState(false)
   const commandRef = React.useRef(null)
   const inputRef = React.useRef(null)
+  const contentRef = React.useRef(null)
 
   React.useEffect(() => {
     if (!open) return
@@ -38,6 +39,15 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
   const texto = temSelecao
     ? (selecionados.length === 1 ? selecionados[0] : `${selecionados.length} selecionados`)
     : 'Todos'
+
+  const selecionarOpcaoAtiva = React.useCallback(() => {
+    const root = contentRef.current
+    if (!root) return false
+    const activeItem = root.querySelector('[cmdk-item][aria-selected="true"]')
+    if (!activeItem) return false
+    activeItem.click()
+    return true
+  }, [])
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -67,6 +77,12 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
             variant="outline"
             role="combobox"
             aria-expanded={open}
+            onKeyDown={e => {
+              if (!e.altKey) return
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+              e.preventDefault()
+              setOpen(true)
+            }}
             className={cn(
               "w-full justify-between px-3 py-2 h-auto text-[13px] font-normal bg-white",
               temSelecao ? "border-slate-800 text-slate-800 font-semibold" : "text-slate-400"
@@ -77,6 +93,8 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
           </Button>
         </PopoverTrigger>
         <PopoverContent
+          ref={contentRef}
+          data-filter-dropdown
           className="w-[200px] p-0 bg-white"
           align="start"
           side="bottom"
@@ -87,15 +105,13 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
             filter={() => 1}
             onKeyDown={e => {
               if (!multi) return;
-              const items = Array.from(document.querySelectorAll('[role="option"]'));
-              const active = document.activeElement;
-              if (!items.includes(active)) return;
               if (e.code === 'Space' || e.key === ' ') {
                 e.preventDefault();
-                active.click(); // marca/desmarca
+                selecionarOpcaoAtiva();
               }
               if (e.code === 'Enter' || e.key === 'Enter') {
                 e.preventDefault();
+                selecionarOpcaoAtiva();
                 setOpen(false);
               }
             }}
@@ -111,10 +127,11 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
                     setOpen(false)
                   }}
                   className={cn(
-                    "cursor-pointer",
-                    !temSelecao && "bg-accent text-accent-foreground font-medium",
+                    "cursor-pointer hover:bg-slate-200 hover:text-slate-900 aria-selected:bg-slate-100 aria-selected:text-slate-900",
+                    !temSelecao && "bg-blue-50 text-blue-700 font-semibold data-[selected=true]:aria-selected:bg-blue-100",
                     "data-[disabled]:pointer-events-auto data-[disabled]:opacity-100"
                   )}
+                  data-selected={!temSelecao}
                 >
                   <Check
                     className={cn(
@@ -135,10 +152,11 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
                         if (!multi) setOpen(false)
                       }}
                       className={cn(
-                        "cursor-pointer",
-                        isSelected && "font-medium",
+                        "cursor-pointer hover:bg-slate-200 hover:text-slate-900 aria-selected:bg-slate-100 aria-selected:text-slate-900",
+                        isSelected && "bg-blue-50 text-blue-700 font-semibold data-[selected=true]:aria-selected:bg-blue-100",
                         "data-[disabled]:pointer-events-auto data-[disabled]:opacity-100"
                       )}
+                      data-selected={isSelected}
                     >
                       <Check
                         className={cn(

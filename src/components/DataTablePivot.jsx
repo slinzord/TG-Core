@@ -106,6 +106,7 @@ function computeSintese(rows, allCols) {
 
 export function DataTablePivot({ dadosPorMes, dadosEstatisticas, fechamentoMes, periodos, filtrosDimensao, dimensoesAtivas }) {
   const [modoSintese,    setModoSintese]   = useState('soma')
+  const [modoVisual,     setModoVisual]    = useState('mensal')
   const [expandedMensal, setExpandedMensal] = useState(false)
   const [expandedAcum,   setExpandedAcum]   = useState(false)
 
@@ -174,6 +175,48 @@ export function DataTablePivot({ dadosPorMes, dadosEstatisticas, fechamentoMes, 
     return items
   }, [dadosComEfic, periodos])
 
+  const annualSummaryItems = useMemo(() => {
+    const items = []
+    const isRolling = periodos && (periodos.includes('6m') || periodos.includes('12m'))
+
+    if (isRolling) {
+      const histRows = dadosComEfic.filter(d => d.tipo_registro === 'historico')
+      if (histRows.length > 0) {
+        const label = periodos.includes('6m') ? 'ULT. 6M' : 'ULT. 12M'
+        items.push({
+          type: 'summary',
+          topLabel: label,
+          nMeses: histRows.length,
+          sintese: computeSintese(histRows, ALL_SINTESE_COLS),
+        })
+      }
+      return items
+    }
+
+    const yearMap = {}
+    const yearOrder = []
+    dadosComEfic.forEach(d => {
+      const yr = d.competencia.slice(0, 4)
+      if (!yearMap[yr]) { yearMap[yr] = []; yearOrder.push(yr) }
+      yearMap[yr].push(d)
+    })
+
+    yearOrder.forEach(yr => {
+      const allRows  = yearMap[yr]
+      const histRows = allRows.filter(d => d.tipo_registro === 'historico')
+      const baseRows = histRows.length > 0 ? histRows : allRows
+      items.push({
+        type: 'summary',
+        topLabel: yr,
+        nMeses: baseRows.length,
+        sintese: computeSintese(baseRows, ALL_SINTESE_COLS),
+        hasHist: histRows.length > 0,
+      })
+    })
+
+    return items
+  }, [dadosComEfic, periodos])
+
   if (!dadosPorMes || dadosPorMes.length === 0) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl py-[60px] px-5 text-center shadow-sm">
@@ -203,13 +246,16 @@ export function DataTablePivot({ dadosPorMes, dadosEstatisticas, fechamentoMes, 
     </button>
   )
 
+  const activeItems = modoVisual === 'mensal' ? renderItems : annualSummaryItems
+  const activeCount = modoVisual === 'mensal' ? dadosPorMes.length : annualSummaryItems.length
+
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
       {/* Cabeçalho da seção */}
       <div className="flex justify-between items-center px-[18px] py-[13px] bg-slate-50 border-b border-slate-200">
         <div className="flex items-center gap-3.5">
           <span className="text-slate-800 text-[13px] font-bold uppercase tracking-[0.5px]">
-            Tabela Mensal
+            {modoVisual === 'mensal' ? 'Tabela Mensal' : 'Consolidado Anual'}
           </span>
           {fechamentoMes && (
             <span className="px-2.5 py-[3px] bg-blue-50 border border-blue-200 rounded-xl text-blue-600 text-[11px] font-bold tracking-[0.3px]">
@@ -217,9 +263,33 @@ export function DataTablePivot({ dadosPorMes, dadosEstatisticas, fechamentoMes, 
             </span>
           )}
         </div>
-        <span className="text-slate-400 text-[10px]">
-          {`${dadosPorMes.length} ${dadosPorMes.length === 1 ? 'linha' : 'linhas'} · ${COLUNAS_BASE.length} colunas`}
-        </span>
+        <div className="flex items-center gap-3">
+          <div className="inline-flex rounded-lg overflow-hidden border border-slate-700">
+            <button
+              onClick={() => setModoVisual('mensal')}
+              className={clsx(
+                'px-3 py-[5px] text-[11px] font-bold transition-colors',
+                modoVisual === 'mensal' ? 'bg-slate-700 text-white' : 'bg-white text-slate-700'
+              )}
+            >
+              Mensal
+            </button>
+            <button
+              onClick={() => setModoVisual('anual')}
+              className={clsx(
+                'px-3 py-[5px] text-[11px] font-bold transition-colors',
+                modoVisual === 'anual' ? 'bg-slate-700 text-white' : 'bg-white text-slate-700'
+              )}
+            >
+              Consolidado anual
+            </button>
+          </div>
+          <span className="text-slate-400 text-[10px]">
+            {`${activeCount} ${modoVisual === 'mensal'
+              ? (activeCount === 1 ? 'linha' : 'linhas')
+              : (activeCount === 1 ? 'ano' : 'anos')} � ${COLUNAS_BASE.length} colunas`}
+          </span>
+        </div>
       </div>
 
       {/* Tabela */}
@@ -268,7 +338,7 @@ export function DataTablePivot({ dadosPorMes, dadosEstatisticas, fechamentoMes, 
             </tr>
           </thead>
           <tbody>
-            {renderItems.map((item, ri) => {
+            {activeItems.map((item, ri) => {
 
               // ── Linha de síntese ─────────────────────────────────────────
               if (item.type === 'summary') {
@@ -376,3 +446,5 @@ export function DataTablePivot({ dadosPorMes, dadosEstatisticas, fechamentoMes, 
     </div>
   )
 }
+
+

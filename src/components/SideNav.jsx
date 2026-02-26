@@ -25,6 +25,17 @@ const NAV_ITEMS = [
       </svg>
     ),
   },
+  {
+    id: 'dashboard_v2',
+    label: 'Dashboard UX v2',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+        <rect x="3" y="4" width="18" height="6" rx="2" stroke="currentColor" strokeWidth="1.8"/>
+        <rect x="3" y="14" width="8" height="6" rx="2" stroke="currentColor" strokeWidth="1.8"/>
+        <rect x="13" y="14" width="8" height="6" rx="2" stroke="currentColor" strokeWidth="1.8"/>
+      </svg>
+    ),
+  },
 ]
 
 export function SideNav({ tela, onNav }) {

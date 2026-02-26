@@ -1,9 +1,10 @@
-import { clsx } from 'clsx'
+import { useEffect, useRef } from 'react'
 import { DropdownFilter } from './filters/DropdownFilter'
 import { PeriodFilter } from './filters/PeriodFilter'
 import { ActiveChips } from './filters/ActiveChips'
 
 export function FilterBar({ filtros, filtrosDisponiveis, handlers, dadosPorMes, hidePeriod = false }) {
+  const filterBarRef = useRef(null)
   const nFiltros = [
     filtros.tipologias, filtros.gestores,
     filtros.clusters,   filtros.empreendimentos,
@@ -15,8 +16,23 @@ export function FilterBar({ filtros, filtrosDisponiveis, handlers, dadosPorMes, 
     || !!(filtros.customRange?.start && filtros.customRange?.end)
   )
 
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return
+      const activeEl = document.activeElement
+      const focoNaBarra = !!(activeEl && filterBarRef.current?.contains(activeEl))
+      const dropdownAberto = !!document.querySelector('[data-filter-dropdown][data-state="open"]')
+      if (!focoNaBarra || dropdownAberto) return
+      handlers.limparFiltros()
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [handlers])
+
   return (
     <div
+      ref={filterBarRef}
       className="bg-white border border-slate-200 rounded-xl px-5 py-[18px] mb-5 shadow-sm"
       style={{ borderLeftWidth: '3px', borderLeftColor: temFiltro ? '#2563eb' : '#e2e8f0' }}
     >

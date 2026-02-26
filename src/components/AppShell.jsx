@@ -3,6 +3,7 @@ import { useState, useMemo } from 'react'
 import { clsx } from 'clsx'
 import { SideNav } from './SideNav'
 import { Dashboard } from './Dashboard'
+import { DashboardV2 } from './DashboardV2'
 import { AnaliseDesempenho } from './AnaliseDesempenho'
 import { FilterBar } from './FilterBar'
 import { RankingCards } from './RankingCards'
@@ -196,6 +197,8 @@ export function AppShell({ tela, onNavChange, data }) {
           <ErrorMessage message={error} />
         ) : tela === 'dashboard' ? (
           <Dashboard data={data} />
+        ) : tela === 'dashboard_v2' ? (
+          <DashboardV2 data={data} />
         ) : (
           <RankingScreen data={data} />
         )}

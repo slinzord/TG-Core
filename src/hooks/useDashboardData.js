@@ -59,7 +59,10 @@ export function useDashboardData() {
   // ── Handlers — toggle add/remove de cada dimensão ─────────────────────────
   const handlers = useMemo(() => {
     const makeToggle = (setter) => (val, multi) => {
-      if (!val) return                         // clicou em "todos"
+      if (!val) {
+        setter([])
+        return
+      }
       setter(prev => {
         if (!multi) {
           // modo single: alterna entre [val] e []
