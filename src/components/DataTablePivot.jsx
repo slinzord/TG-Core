@@ -38,6 +38,19 @@ function fmtCell(col, valor) {
   return formatarPercentual(valor)
 }
 
+function getSummaryValue(raw, col, modoSintese) {
+  if (raw == null) return null
+  if (col.tipo !== 'moeda') return raw
+
+  if (typeof raw === 'object') {
+    if (raw[modoSintese] != null) return raw[modoSintese]
+    if (raw.soma != null) return raw.soma
+    if (raw.media != null) return raw.media
+  }
+
+  return raw
+}
+
 const DD_MENSAL = [
   { key: 'recebido_em_dia_mes', label: 'Em Dia', tipo: 'moeda', isDrillDown: true, parent: 'mensal' },
   { key: 'recebido_recuperacao', label: 'Recuperacao', tipo: 'moeda', isDrillDown: true, parent: 'mensal' },
@@ -192,16 +205,14 @@ export function DataTablePivot({
       yearMap[yr].push(d)
     })
 
-    const yearSintese = {}
-    yearOrder.forEach(yr => {
-      const allRows = yearMap[yr]
-      const histRows = allRows.filter(d => d.tipo_registro === 'historico')
-      const baseRows = histRows.length > 0 ? histRows : allRows
-      yearSintese[yr] = {
-        data: computeSintese(baseRows, ALL_SINTESE_COLS),
-        nMeses: baseRows.length,
-      }
-    })
+      const yearSintese = {}
+      yearOrder.forEach(yr => {
+        const allRows = yearMap[yr]
+        yearSintese[yr] = {
+          data: computeSintese(allRows, ALL_SINTESE_COLS),
+          nMeses: allRows.length,
+        }
+      })
 
     dadosComEfic.forEach(d => {
       items.push({ type: 'row', data: d })
@@ -249,13 +260,11 @@ export function DataTablePivot({
 
     yearOrder.forEach(yr => {
       const allRows = yearMap[yr]
-      const histRows = allRows.filter(d => d.tipo_registro === 'historico')
-      const baseRows = histRows.length > 0 ? histRows : allRows
       items.push({
         type: 'summary',
         topLabel: yr,
-        nMeses: baseRows.length,
-        sintese: computeSintese(baseRows, ALL_SINTESE_COLS),
+        nMeses: allRows.length,
+        sintese: computeSintese(allRows, ALL_SINTESE_COLS),
         year: yr,
       })
     })
@@ -313,11 +322,8 @@ export function DataTablePivot({
     })
 
     Object.entries(byYear).forEach(([yr, rows]) => {
-      const histRows = rows.filter(d => d.tipo_registro === 'historico')
-      const baseRows = histRows.length > 0 ? histRows : rows
-
       const byEmp = {}
-      baseRows.forEach(r => {
+      rows.forEach(r => {
         const emp = r.nome_empreendimento || 'Sem nome'
         if (!byEmp[emp]) byEmp[emp] = []
         byEmp[emp].push(r)
@@ -493,7 +499,7 @@ export function DataTablePivot({
                       </td>
                       {colunas.map(col => {
                         const raw = item.sintese[col.key]
-                        const valor = col.tipo === 'moeda' ? raw?.[modoSintese] : raw
+                        const valor = getSummaryValue(raw, col, modoSintese)
                         const aggLabel = col.tipo === 'moeda'
                           ? (modoSintese === 'soma' ? 'SOMA' : 'MEDIA')
                           : 'MEDIA'
@@ -513,8 +519,14 @@ export function DataTablePivot({
                       })}
                     </tr>
 
-                    {modoVisual === 'anual' && opened[parentKey] && details.map(detail => (
-                      <tr key={`${parentKey}:${detail.empreendimento}`} className="bg-slate-50 hover:bg-slate-100">
+                    {modoVisual === 'anual' && opened[parentKey] && details.map((detail, detailIndex) => (
+                      <tr
+                        key={`${parentKey}:${detail.empreendimento}`}
+                        className={clsx(
+                          detailIndex % 2 === 0 ? 'bg-blue-50' : 'bg-white',
+                          'hover:bg-blue-100/60'
+                        )}
+                      >
                         <td
                           className={clsx(
                             td,
@@ -529,7 +541,7 @@ export function DataTablePivot({
                         </td>
                         {colunas.map(col => {
                           const raw = detail.sintese[col.key]
-                          const valor = col.tipo === 'moeda' ? raw?.[modoSintese] : raw
+                          const valor = getSummaryValue(raw, col, modoSintese)
                           const isEfic = col.key === '_eficiencia'
                           const cor = isEfic ? (eficCor(valor) ?? '#1e3a5f') : '#334155'
 
@@ -606,8 +618,14 @@ export function DataTablePivot({
                     })}
                   </tr>
 
-                  {modoVisual === 'mensal' && opened[parentKey] && details.map(detail => (
-                    <tr key={`${parentKey}:${detail.nome_empreendimento}`} className="bg-slate-50 hover:bg-slate-100">
+                  {modoVisual === 'mensal' && opened[parentKey] && details.map((detail, detailIndex) => (
+                    <tr
+                      key={`${parentKey}:${detail.nome_empreendimento}`}
+                      className={clsx(
+                        detailIndex % 2 === 0 ? 'bg-blue-50' : 'bg-white',
+                        'hover:bg-blue-100/60'
+                      )}
+                    >
                       <td className={clsx(td, 'text-left font-semibold sticky left-0 z-[4] bg-slate-50 border-r-2 border-slate-200')}>
                         <span className="inline-flex items-center gap-1">
                           <span className="text-slate-400">-</span>

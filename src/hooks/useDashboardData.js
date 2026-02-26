@@ -284,7 +284,7 @@ export function useDashboardData() {
     const ultimo = hist[n - 1]
     const penult = n > 1 ? hist[n - 2] : null
 
-    const delta = (a, b) => b != null && b > 0 ? ((a - b) / b) * 100 : null
+    const delta = (a, b) => (a != null && b != null && b !== 0) ? ((a - b) / b) * 100 : null
 
     // ── Breakdown por ano (histórico) ──────────────────────────────────────
     const gruposAno = {}
@@ -399,6 +399,18 @@ export function useDashboardData() {
       alertas.push({ tipo: 'warning', msg: `Eficiência de cobrança em queda: ${eficiencia.toFixed(1)}%` })
 
     const totalBoletadoFuturo = fut.reduce((s, m) => s + (m.boletado_mensal || 0), 0)
+    const recebidoLiquidoUltimo = (ultimo.recebido_total_acumulado || 0) - (ultimo.recebido_distratos_acumulado || 0)
+    const recebidoLiquidoPenult = penult
+      ? ((penult.recebido_total_acumulado || 0) - (penult.recebido_distratos_acumulado || 0))
+      : null
+
+    const compUltimo = ultimo.competencia
+    const [anoUltimo, mesUltimo] = compUltimo.split('-')
+    const competenciaYoY = `${String(Number(anoUltimo) - 1)}-${mesUltimo}`
+    const refYoY = hist.find(m => m.competencia === competenciaYoY) || null
+    const eficienciaYoY = refYoY && refYoY.boletado_mensal > 0
+      ? ((refYoY.recebido_em_dia_mes + refYoY.recebido_recuperacao) / refYoY.boletado_mensal) * 100
+      : null
 
     // Médias históricas — panorama de toda a vida do projeto
     const inadimplenciaMediaMensal = hist.length > 0
@@ -411,7 +423,7 @@ export function useDashboardData() {
 
     return {
       totalVencido:              ultimo.vencimento_acumulado,
-      totalRecebido:             ultimo.recebido_total_acumulado - (ultimo.recebido_distratos_acumulado || 0),
+      totalRecebido:             recebidoLiquidoUltimo,
       totalRecebidoGross:        ultimo.recebido_total_acumulado,
       totalBoletadoFuturo,
       inadimplenciaAcumulada:    inadim,
@@ -419,13 +431,18 @@ export function useDashboardData() {
       inadimplenciaMediaMensal,
       eficienciaCobranca:        eficiencia,
       eficienciaMediaHistorica,
-      deltaVencido:           delta(ultimo.vencido_mensal,              penult?.vencido_mensal),
-      deltaRecebido:          delta(ultimo.recebido_total_mes,          penult?.recebido_total_mes),
+      deltaVencido:           delta(ultimo.vencimento_acumulado,        penult?.vencimento_acumulado),
+      deltaRecebido:          delta(recebidoLiquidoUltimo,              recebidoLiquidoPenult),
       deltaInadimplencia:     delta(inadim,                             penult?.pct_inadimplencia_acumulada),
       deltaEficiencia:        delta(eficiencia,                         eficienciaAnterior),
+      yoyVencido:             delta(ultimo.vencimento_acumulado,        refYoY?.vencimento_acumulado),
+      yoyRecebido:            delta(recebidoLiquidoUltimo,              refYoY ? ((refYoY.recebido_total_acumulado || 0) - (refYoY.recebido_distratos_acumulado || 0)) : null),
+      yoyInadimplencia:       delta(inadim,                             refYoY?.pct_inadimplencia_acumulada),
+      yoyEficiencia:          delta(eficiencia,                         eficienciaYoY),
       porAno,
       competenciaUltimo:  ultimo.competencia,
       competenciaAnterior: penult?.competencia ?? null,
+      competenciaYoY:     refYoY?.competencia ?? null,
       nMeses:             n,
       alertas,
     }

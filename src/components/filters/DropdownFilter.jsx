@@ -22,6 +22,7 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
   const commandRef = React.useRef(null)
   const inputRef = React.useRef(null)
   const contentRef = React.useRef(null)
+  const forceMultiRef = React.useRef(false)
 
   React.useEffect(() => {
     if (!open) return
@@ -147,9 +148,16 @@ export function DropdownFilter({ label, selecionados, onToggle, opcoes, comBusca
                     <CommandItem
                       key={op}
                       value={op}
+                      onMouseDown={(e) => {
+                        forceMultiRef.current = e.ctrlKey || e.metaKey
+                      }}
                       onSelect={() => {
-                        onToggle(op, multi)
-                        if (!multi) setOpen(false)
+                        const shouldForceMulti = forceMultiRef.current
+                        const effectiveMulti = multi || shouldForceMulti
+                        if (shouldForceMulti && !multi) setMulti(true)
+                        onToggle(op, effectiveMulti)
+                        if (!effectiveMulti) setOpen(false)
+                        forceMultiRef.current = false
                       }}
                       className={cn(
                         "cursor-pointer hover:bg-slate-200 hover:text-slate-900 aria-selected:bg-slate-100 aria-selected:text-slate-900",

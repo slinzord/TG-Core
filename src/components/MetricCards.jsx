@@ -77,6 +77,29 @@ function LinhaAno({ ano, media, total, modo, projetado, tipo }) {
   )
 }
 
+function fmtDelta(v) {
+  if (v == null || Number.isNaN(v)) return '--'
+  const abs = Math.abs(v).toFixed(1)
+  return `${v >= 0 ? '+' : '-'}${abs}%`
+}
+
+function DeltaBadge({ label, valor, invert = false }) {
+  const isPos = (valor ?? 0) >= 0
+  const upGood = invert ? !isPos : isPos
+  const txt = valor == null
+    ? 'text-slate-400'
+    : upGood ? 'text-emerald-600' : 'text-rose-600'
+  const bg = valor == null
+    ? 'bg-slate-100'
+    : upGood ? 'bg-emerald-50' : 'bg-rose-50'
+
+  return (
+    <span className={clsx('inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold', txt, bg)}>
+      {label}: {fmtDelta(valor)}
+    </span>
+  )
+}
+
 export function MetricCards({ metricas }) {
   if (!metricas) return null
 
@@ -98,6 +121,8 @@ export function MetricCards({ metricas }) {
     {
       titulo:            'Vencido Acumulado',
       valorHero:         fmtR(metricas.totalVencido),
+      deltaMoM:          metricas.deltaVencido,
+      deltaYoY:          metricas.yoyVencido,
       tooltipHero:       'Clientes Ativos + Quitados',
       valorSecundario:   fmtR(metricas.totalBoletadoFuturo),
       tooltipSecundario: 'A Boletar — meses futuros',
@@ -120,6 +145,8 @@ export function MetricCards({ metricas }) {
     {
       titulo:            'Recebido Acumulado',
       valorHero:         fmtR(metricas.totalRecebido),
+      deltaMoM:          metricas.deltaRecebido,
+      deltaYoY:          metricas.yoyRecebido,
       tooltipHero:       'Clientes Ativos + Quitados',
       valorSecundario:   fmtR(metricas.totalRecebidoGross),
       tooltipSecundario: 'Clientes Ativos + Quitados + Distratos',
@@ -140,6 +167,9 @@ export function MetricCards({ metricas }) {
     {
       titulo:            'Inadimplência Acumulada',
       valorHero:         formatarPercentual(metricas.inadimplenciaAcumulada),
+      deltaMoM:          metricas.deltaInadimplencia,
+      deltaYoY:          metricas.yoyInadimplencia,
+      deltaInvertida:    true,
       tooltipHero:       'Inadimplência Acumulada',
       valorSecundario:   formatarPercentual(metricas.inadimplenciaMediaMensal),
       tooltipSecundario: 'Média mensal histórica de todo o período',
@@ -162,6 +192,8 @@ export function MetricCards({ metricas }) {
     {
       titulo:       'Eficiência de Cobrança',
       valorHero:    metricas.eficienciaMediaHistorica != null ? formatarPercentual(metricas.eficienciaMediaHistorica) : '—',
+      deltaMoM:     metricas.deltaEficiencia,
+      deltaYoY:     metricas.yoyEficiencia,
       tooltipHero:  'Média histórica · (Recebido em dia + Recuperação) / Boletado',
       cor:          corEfic,
       bordaCor:     corEfic,
@@ -199,6 +231,10 @@ export function MetricCards({ metricas }) {
                 {card.valorHero}
               </span>
               {card.tooltipHero && <TooltipIcon text={card.tooltipHero} cor={card.cor} />}
+            </div>
+            <div className="flex items-center gap-1.5 mb-2">
+              <DeltaBadge label="MoM" valor={card.deltaMoM} invert={card.deltaInvertida} />
+              <DeltaBadge label="YoY" valor={card.deltaYoY} invert={card.deltaInvertida} />
             </div>
 
             {card.valorSecundario && (
