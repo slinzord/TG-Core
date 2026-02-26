@@ -36,6 +36,28 @@ const NAV_ITEMS = [
       </svg>
     ),
   },
+  {
+    id: 'dashboard_v4',
+    label: 'Portfolio UX v4',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+        <path d="M4 19h16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        <rect x="5" y="11" width="3" height="6" rx="1" stroke="currentColor" strokeWidth="1.8" />
+        <rect x="10.5" y="8" width="3" height="9" rx="1" stroke="currentColor" strokeWidth="1.8" />
+        <rect x="16" y="5" width="3" height="12" rx="1" stroke="currentColor" strokeWidth="1.8" />
+      </svg>
+    ),
+  },
+  {
+    id: 'visao_geral',
+    label: 'Visão Geral',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/>
+        <path d="M9 22V12h6v10" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/>
+      </svg>
+    ),
+  },
 ]
 
 export function SideNav({ tela, onNav }) {
