@@ -53,7 +53,7 @@ function AlertPanel({ alertas }) {
             )}
           >
             <p className="m-0 text-[13px] font-semibold">
-              {isDanger ? '🔴' : '⚠️'} {alerta.msg}
+              {isDanger ? '[!]' : '[~]'} {alerta.msg}
             </p>
             <button
               onClick={() => setFechados(prev => [...prev, i])}
@@ -86,18 +86,18 @@ function PeriodoCards({ dadosPorMesTela, periodos }) {
 
   const periodoLabel = periodos.includes('todos')
     ? 'todos os meses'
-    : periodos.includes('6m') ? 'últ. 6 meses'
-    : periodos.includes('12m') ? 'últ. 12 meses'
+    : periodos.includes('6m') ? 'ult. 6 meses'
+    : periodos.includes('12m') ? 'ult. 12 meses'
     : periodos.join(' + ')
 
   const inadimplCor = (inadimplMes ?? 0) > 10 ? '#ef4444' : (inadimplMes ?? 0) > 5 ? '#f59e0b' : '#10b981'
-  const nTodosLabel = `${todos.length} ${todos.length === 1 ? 'mês' : 'meses'}`
-  const nHistLabel = `${hist.length} ${hist.length === 1 ? 'mês hist.' : 'meses hist.'}`
+  const nTodosLabel = `${todos.length} ${todos.length === 1 ? 'mes' : 'meses'}`
+  const nHistLabel = `${hist.length} ${hist.length === 1 ? 'mes hist.' : 'meses hist.'}`
   const cardBase = 'bg-white rounded-xl px-4 py-3.5 shadow-sm border'
 
   return (
     <div className="mb-5">
-      <SectionLabel label="Performance do Período Selecionado" />
+      <SectionLabel label="Performance do Periodo Selecionado" />
       <div className="grid gap-3 mb-1.5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
         <div className={clsx(cardBase, 'border-blue-200')}>
           <p className="text-slate-500 text-[10px] font-bold uppercase tracking-[0.5px] m-0 mb-2">
@@ -111,9 +111,9 @@ function PeriodoCards({ dadosPorMesTela, periodos }) {
               </span>
             </div>
             <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MÉDIA</span>
+              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MEDIA</span>
               <span className="text-blue-600 text-base font-bold">
-                {fmtRK(bolMedia)}<span className="text-[9px] text-slate-400 ml-0.5">/mês</span>
+                {fmtRK(bolMedia)}<span className="text-[9px] text-slate-400 ml-0.5">/mes</span>
               </span>
             </div>
           </div>
@@ -132,9 +132,9 @@ function PeriodoCards({ dadosPorMesTela, periodos }) {
               </span>
             </div>
             <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MÉDIA</span>
+              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MEDIA</span>
               <span className="text-emerald-500 text-base font-bold">
-                {fmtRK(recMedia)}<span className="text-[9px] text-slate-400 ml-0.5">/mês</span>
+                {fmtRK(recMedia)}<span className="text-[9px] text-slate-400 ml-0.5">/mes</span>
               </span>
             </div>
           </div>
@@ -143,17 +143,17 @@ function PeriodoCards({ dadosPorMesTela, periodos }) {
 
         <div className={clsx(cardBase, 'border-slate-200')} style={{ borderColor: inadimplCor + '55' }}>
           <p className="text-slate-500 text-[10px] font-bold uppercase tracking-[0.5px] m-0 mb-2">
-            Inadimplência · {periodoLabel}
+            Inadimplencia · {periodoLabel}
           </p>
           <div className="flex gap-4 items-end">
             <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MÉD. MENSAL</span>
+              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MED. MENSAL</span>
               <span className="text-[22px] font-extrabold tracking-tight leading-none" style={{ color: inadimplCor }}>
                 {inadimplMes != null ? formatarPercentual(inadimplMes) : '-'}
               </span>
             </div>
             <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MÉD. ACUMULADA</span>
+              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MED. ACUMULADA</span>
               <span className="text-base font-bold" style={{ color: inadimplCor }}>
                 {inadimplAcum != null ? formatarPercentual(inadimplAcum) : '-'}
               </span>
@@ -164,13 +164,13 @@ function PeriodoCards({ dadosPorMesTela, periodos }) {
 
         <div className={clsx(cardBase, 'border-slate-200')} style={{ borderColor: eficCor(efic) + '55' }}>
           <p className="text-slate-500 text-[10px] font-bold uppercase tracking-[0.5px] m-0 mb-2">
-            Eficiência de Cobrança · {periodoLabel}
+            Eficiencia de Cobranca · {periodoLabel}
           </p>
           <span className="text-[22px] font-extrabold tracking-tight leading-none" style={{ color: eficCor(efic) }}>
             {efic != null ? formatarPercentual(efic) : '-'}
           </span>
           <p className="text-slate-400 text-[9px] mt-1.5 m-0">
-            (Recebido em dia + Recuperação) / Boletado · {nHistLabel}
+            (Recebido em dia + Recuperacao) / Boletado · {nHistLabel}
           </p>
         </div>
       </div>
@@ -179,8 +179,8 @@ function PeriodoCards({ dadosPorMesTela, periodos }) {
 }
 
 export function DashboardV2({ data }) {
-  const [showTable, setShowTable] = useState(false)
   const {
+    dadosFiltrados,
     dadosPorMes,
     dadosPorMesTela,
     dadosEstatisticasFiltrados,
@@ -201,13 +201,13 @@ export function DashboardV2({ data }) {
                 Dashboard Financeiro · UX v2
               </h1>
               <p className="text-slate-500 text-[13px] m-0">
-                Fluxo executivo primeiro, análise detalhada sob demanda
+                Fluxo executivo primeiro, analise detalhada com tabela no topo
               </p>
             </div>
             {metricas?.competenciaUltimo && (
               <div className="px-4 py-2 bg-slate-100 rounded-lg border border-slate-200 text-right shrink-0">
                 <div className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.6px]">
-                  Fechamento · {metricas.nMeses} {metricas.nMeses === 1 ? 'mês' : 'meses'}
+                  Fechamento · {metricas.nMeses} {metricas.nMeses === 1 ? 'mes' : 'meses'}
                 </div>
                 <div className="text-slate-900 text-lg font-extrabold tracking-tight">
                   {formatarData(metricas.competenciaUltimo)}
@@ -233,34 +233,22 @@ export function DashboardV2({ data }) {
 
         <PeriodoCards dadosPorMesTela={dadosPorMesTela} periodos={filtros.periodos} />
 
+        <SectionLabel label="Tabela Analitica" />
+        <DataTablePivot
+          dadosPorMes={dadosPorMesTela}
+          dadosDetalhados={dadosFiltrados}
+          dadosEstatisticas={dadosEstatisticasFiltrados}
+          fechamentoMes={metricas?.competenciaUltimo}
+          periodos={filtros.periodos}
+          filtrosDimensao={filtros}
+          dimensoesAtivas={dimensoesAtivas}
+        />
+
         <SectionLabel label="Leitura Visual" />
-        <GraficoCarteira dadosPorMes={dadosPorMesTela} />
-
-        <SectionLabel label="Tabela Analítica" />
-        <div className="bg-white border border-slate-200 rounded-xl p-4 mb-4 shadow-sm">
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <p className="m-0 text-slate-600 text-sm">
-              A tabela detalhada foi movida para segundo plano para reduzir ruído visual no topo.
-            </p>
-            <button
-              onClick={() => setShowTable(v => !v)}
-              className="px-4 py-[7px] bg-white border border-slate-700 rounded-lg text-slate-700 text-xs font-semibold cursor-pointer transition-colors hover:bg-slate-700 hover:text-white"
-            >
-              {showTable ? 'Ocultar tabela' : 'Mostrar tabela'}
-            </button>
-          </div>
-        </div>
-
-        {showTable && (
-          <DataTablePivot
-            dadosPorMes={dadosPorMesTela}
-            dadosEstatisticas={dadosEstatisticasFiltrados}
-            fechamentoMes={metricas?.competenciaUltimo}
-            periodos={filtros.periodos}
-            filtrosDimensao={filtros}
-            dimensoesAtivas={dimensoesAtivas}
-          />
-        )}
+        <GraficoCarteira
+          dadosPorMes={dadosPorMesTela}
+          tipologiasSelecionadas={filtros.tipologias}
+        />
 
         <footer className="mt-16 pt-5 border-t border-slate-200 text-center text-slate-400 text-xs">
           Dashboard TG Core - React + FastAPI + Databricks
@@ -269,3 +257,5 @@ export function DashboardV2({ data }) {
     </div>
   )
 }
+
+

@@ -193,6 +193,7 @@ function PeriodoCards({ dadosPorMesTela, periodos }) {
 // ── Dashboard principal ───────────────────────────────────────────────────────
 export function Dashboard({ data }) {
   const {
+    dadosFiltrados,
     dadosPorMes,
     dadosPorMesTela,
     dadosEstatisticasFiltrados,
@@ -253,6 +254,7 @@ export function Dashboard({ data }) {
         {/* ── Tabela ────────────────────────────────────────────────────────── */}
         <DataTablePivot
           dadosPorMes={dadosPorMesTela}
+          dadosDetalhados={dadosFiltrados}
           dadosEstatisticas={dadosEstatisticasFiltrados}
           fechamentoMes={metricas?.competenciaUltimo}
           periodos={filtros.periodos}
@@ -261,7 +263,10 @@ export function Dashboard({ data }) {
         />
 
         {/* ── Gráficos ──────────────────────────────────────────────────────── */}
-        <GraficoCarteira dadosPorMes={dadosPorMesTela} />
+        <GraficoCarteira
+          dadosPorMes={dadosPorMesTela}
+          tipologiasSelecionadas={filtros.tipologias}
+        />
 
         <footer className="mt-16 pt-5 border-t border-slate-200 text-center text-slate-400 text-xs">
           Dashboard TG Core — React + FastAPI + Databricks

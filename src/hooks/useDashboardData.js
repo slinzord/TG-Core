@@ -440,6 +440,7 @@ export function useDashboardData() {
   }), [dadosFiltrados])
 
   return {
+    dadosFiltrados,
     dadosPorMes,
     dadosPorMesTela,
     dadosEstatisticasFiltrados,

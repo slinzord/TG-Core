@@ -1,5 +1,5 @@
 // src/components/AppShell.jsx
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { clsx } from 'clsx'
 import { SideNav } from './SideNav'
 import { Dashboard } from './Dashboard'
@@ -118,6 +118,18 @@ function RankingScreen({ data }) {
   )
   const clearLocal = () => { setTierSel([]); setTendSel([]) }
 
+  // Atalho de teclado (ESC) para limpar filtros locais (Tier/Tendência)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      // Verifica se a tecla é ESC e se o foco não está em um input de texto
+      if (e.key === 'Escape' && document.activeElement.tagName !== 'INPUT') {
+        clearLocal()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
   const dadosFiltrados = useMemo(() => {
     let d = dadosEstruturais
     if (tierSel.length) d = d.filter(r => tierSel.includes(r.tier_vertical))
@@ -183,6 +195,18 @@ function RankingScreen({ data }) {
 // ── AppShell ──────────────────────────────────────────────────────────────────
 export function AppShell({ tela, onNavChange, data }) {
   const { loading, error } = data
+
+  // Atalho de teclado (ESC) para limpar filtros globais (Dimensões/Período)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      // Verifica se a tecla é ESC e se o foco não está em um input de texto
+      if (e.key === 'Escape' && document.activeElement.tagName !== 'INPUT') {
+        data.handlers.limparFiltros()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [data.handlers])
 
   return (
     <div className="flex flex-row w-full h-screen overflow-hidden bg-slate-50">

@@ -23,7 +23,6 @@ const C = {
   inadimplMM12: '#0f766e',
   efic: '#059669',
 }
-
 function fmtR(v) {
   if (v == null || v === 0) return 'R$ 0'
   return 'R$ ' + new Intl.NumberFormat('pt-BR', {
@@ -198,3 +197,4 @@ export function GraficoCarteira({ dadosPorMes, tipologiasSelecionadas = [] }) {
     </div>
   )
 }
+
