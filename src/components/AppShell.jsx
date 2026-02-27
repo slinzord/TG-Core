@@ -6,6 +6,7 @@ import { Dashboard } from './Dashboard'
 import { DashboardBackup } from './DashboardBackup'
 import { DashboardV2 } from './DashboardV2'
 import { DashboardV4 } from './DashboardV4'
+import { DashboardV5 } from './DashboardV5'
 import { AnaliseDesempenho } from './AnaliseDesempenho'
 import { VisaoGeral } from './VisaoGeral'
 import { FilterBar } from './FilterBar'
@@ -343,6 +344,8 @@ export function AppShell({ tela, onNavChange, data }) {
           <DashboardV2 data={data} />
         ) : tela === 'dashboard_v4' ? (
           <DashboardV4 data={data} />
+        ) : tela === 'dashboard_v5' ? (
+          <DashboardV5 data={data} />
         ) : (
           <RankingScreen data={data} />
         )}
