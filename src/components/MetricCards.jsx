@@ -47,6 +47,7 @@ function TogglePill({ modo, onChange, opcoes }) {
 function fmtR(v, abrev = false) {
   if (v == null) return '—'
   if (abrev) {
+    if (v >= 1_000_000_000) return `R$ ${(v / 1_000_000_000).toFixed(1)}B`
     if (v >= 1_000_000) return `R$ ${(v / 1_000_000).toFixed(1)}M`
     if (v >= 1_000)     return `R$ ${(v / 1_000).toFixed(0)}K`
   }
@@ -120,11 +121,11 @@ export function MetricCards({ metricas }) {
   const cards = [
     {
       titulo:            'Vencido Acumulado',
-      valorHero:         fmtR(metricas.totalVencido),
+      valorHero:         fmtR(metricas.totalVencido, true),
       deltaMoM:          metricas.deltaVencido,
       deltaYoY:          metricas.yoyVencido,
       tooltipHero:       'Clientes Ativos + Quitados',
-      valorSecundario:   fmtR(metricas.totalBoletadoFuturo),
+      valorSecundario:   fmtR(metricas.totalBoletadoFuturo, true),
       tooltipSecundario: 'A Boletar — meses futuros',
       labelSecundario:   'A BOLETAR FUTURO',
       cor:               '#1A6EE8',
@@ -144,11 +145,12 @@ export function MetricCards({ metricas }) {
     },
     {
       titulo:            'Recebido Acumulado',
-      valorHero:         fmtR(metricas.totalRecebido),
+      valorHero:         fmtR(metricas.totalRecebido, true),
       deltaMoM:          metricas.deltaRecebido,
       deltaYoY:          metricas.yoyRecebido,
       tooltipHero:       'Clientes Ativos + Quitados',
-      valorSecundario:   fmtR(metricas.totalRecebidoGross),
+      valorSecundario:   fmtR(metricas.totalRecebidoGross, true),
+      labelSecundario:   'RECEBIDO ACUMULADO + DISTRATOS',
       tooltipSecundario: 'Clientes Ativos + Quitados + Distratos',
       cor:               '#10b981',
       bordaCor:          '#10b981',
@@ -172,6 +174,7 @@ export function MetricCards({ metricas }) {
       deltaInvertida:    true,
       tooltipHero:       'Inadimplência Acumulada',
       valorSecundario:   formatarPercentual(metricas.inadimplenciaMediaMensal),
+      labelSecundario:   'MÉDIA MENSAL HISTÓRICA',
       tooltipSecundario: 'Média mensal histórica de todo o período',
       cor:               inadimCor,
       bordaCor:          inadimCor,
@@ -225,20 +228,20 @@ export function MetricCards({ metricas }) {
           </div>
 
           {/* Área de valores */}
-          <div className="flex-1">
+          <div className="flex-1 min-h-[116px]">
             <div className="flex items-center gap-1.5 mb-1.5">
               <span className="text-[28px] font-extrabold leading-none tracking-[-1px]" style={{ color: card.cor }}>
                 {card.valorHero}
               </span>
               {card.tooltipHero && <TooltipIcon text={card.tooltipHero} cor={card.cor} />}
             </div>
-            <div className="flex items-center gap-1.5 mb-2">
+            <div className="flex items-center gap-1.5 mb-2 min-h-[20px]">
               <DeltaBadge label="MoM" valor={card.deltaMoM} invert={card.deltaInvertida} />
               <DeltaBadge label="YoY" valor={card.deltaYoY} invert={card.deltaInvertida} />
             </div>
 
             {card.valorSecundario && (
-              <div className="mt-1">
+              <div className="mt-1 min-h-[36px]">
                 {card.labelSecundario && (
                   <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">
                     {card.labelSecundario}
@@ -252,6 +255,7 @@ export function MetricCards({ metricas }) {
                 </div>
               </div>
             )}
+            {!card.valorSecundario && <div className="min-h-[36px]" />}
           </div>
 
           {/* Breakdown por ano */}

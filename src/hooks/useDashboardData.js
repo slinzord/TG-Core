@@ -25,10 +25,11 @@ export function useDashboardData() {
   // ── Carrega todos os dados uma única vez ──────────────────────────────────
   useEffect(() => {
     setLoading(true)
-    Promise.all([getDadosMensais({}), getEstatisticas()])
-      .then(([mensal, stats]) => {
+    Promise.all([getDadosMensais({}), getEstatisticas(), getEstruturalDesempenho()])
+      .then(([mensal, stats, estrutural]) => {
         setDadosBrutos(mensal)
         setDadosEstatisticasBrutos(stats)
+        setDadosEstruturaisBrutos(estrutural)
         setLoading(false)
       })
       .catch(err => { setError(err.message); setLoading(false) })
@@ -47,14 +48,7 @@ export function useDashboardData() {
     }
   }, [])
 
-  // Background prefetch — dispara 300ms após o dashboard principal carregar
-  // Assim quando o usuário clicar em "Análise de Desempenho" os dados já estão prontos
-  useEffect(() => {
-    if (loading) return
-    const timer = setTimeout(() => carregarEstruturais(), 300)
-    return () => clearTimeout(timer)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading])
+  // Estrutural agora já carrega no bootstrap inicial.
 
   // ── Handlers — toggle add/remove de cada dimensão ─────────────────────────
   const handlers = useMemo(() => {
@@ -405,9 +399,15 @@ export function useDashboardData() {
       : null
 
     const compUltimo = ultimo.competencia
-    const [anoUltimo, mesUltimo] = compUltimo.split('-')
-    const competenciaYoY = `${String(Number(anoUltimo) - 1)}-${mesUltimo}`
-    const refYoY = hist.find(m => m.competencia === competenciaYoY) || null
+    const ymUltimo = (compUltimo || '').slice(0, 7)
+    const anoUltimo = ymUltimo.slice(0, 4)
+    const mesUltimo = ymUltimo.slice(5, 7)
+    const ymYoY = anoUltimo && mesUltimo
+      ? `${String(Number(anoUltimo) - 1)}-${mesUltimo}`
+      : null
+    const refYoY = ymYoY
+      ? [...hist].reverse().find(m => (m.competencia || '').slice(0, 7) === ymYoY) || null
+      : null
     const eficienciaYoY = refYoY && refYoY.boletado_mensal > 0
       ? ((refYoY.recebido_em_dia_mes + refYoY.recebido_recuperacao) / refYoY.boletado_mensal) * 100
       : null
@@ -421,7 +421,7 @@ export function useDashboardData() {
     const sumRecHist = hist.reduce((s, m) => s + ((m.recebido_em_dia_mes || 0) + (m.recebido_recuperacao || 0)), 0)
     const eficienciaMediaHistorica = sumBolHist > 0 ? (sumRecHist / sumBolHist) * 100 : 0
 
-    return {
+    const baseMetricas = {
       totalVencido:              ultimo.vencimento_acumulado,
       totalRecebido:             recebidoLiquidoUltimo,
       totalRecebidoGross:        ultimo.recebido_total_acumulado,
@@ -442,11 +442,63 @@ export function useDashboardData() {
       porAno,
       competenciaUltimo:  ultimo.competencia,
       competenciaAnterior: penult?.competencia ?? null,
-      competenciaYoY:     refYoY?.competencia ?? null,
+        competenciaYoY:     refYoY?.competencia ?? null,
       nMeses:             n,
       alertas,
     }
-  }, [dadosPorMes])
+
+    // Sobrescreve campos de inadimplência com origem oficial:
+    // sandbox.tgcore_mesa_equity.tb_ranking_inadimplencia
+    const estrut = dadosEstruturais
+    if (!estrut || estrut.length === 0) return baseMetricas
+
+    const toPct = (v) => {
+      if (v == null || Number.isNaN(v)) return null
+      return Math.abs(v) <= 1.5 ? v * 100 : v
+    }
+    const avg = (arr) => (arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null)
+    const deltaPct = (a, b) => (a != null && b != null && b !== 0) ? ((a - b) / b) * 100 : null
+
+    const byComp = {}
+    estrut.forEach((r) => {
+      const c = r.competencia
+      if (!c) return
+      const v = toPct(
+        r.media_u12m_empreendimento_pond ??
+        r.pct_inadimplencia_mes ??
+        r.pct_inadimplencia_acumulada
+      )
+      if (v == null) return
+      if (!byComp[c]) byComp[c] = []
+      byComp[c].push(v)
+    })
+
+    const comps = Object.keys(byComp).sort()
+    if (!comps.length) return baseMetricas
+
+    const serie = comps.map((c) => ({ comp: c, val: avg(byComp[c]) }))
+    const ultE = serie[serie.length - 1]
+    const penE = serie.length > 1 ? serie[serie.length - 2] : null
+    const ymUlt = (ultE.comp || '').slice(0, 7)
+    const ymYoYEstr = ymUlt ? `${String(Number(ymUlt.slice(0, 4)) - 1)}-${ymUlt.slice(5, 7)}` : null
+    const refYoYEstr = ymYoYEstr ? serie.find((s) => (s.comp || '').slice(0, 7) === ymYoYEstr) : null
+
+    const mediaMensalEstr = avg(serie.map((s) => s.val).filter((v) => v != null))
+    const ultimoMesVals = estrut
+      .filter((r) => r.competencia === ultE.comp)
+      .map((r) => toPct(r.pct_inadimplencia_mes))
+      .filter((v) => v != null)
+    const inadMesEstr = avg(ultimoMesVals)
+
+    return {
+      ...baseMetricas,
+      inadimplenciaAcumulada: ultE.val ?? baseMetricas.inadimplenciaAcumulada,
+      inadimplenciaMes: inadMesEstr ?? baseMetricas.inadimplenciaMes,
+      inadimplenciaMediaMensal: mediaMensalEstr ?? baseMetricas.inadimplenciaMediaMensal,
+      deltaInadimplencia: deltaPct(ultE.val, penE?.val),
+      yoyInadimplencia: deltaPct(ultE.val, refYoYEstr?.val),
+    }
+  }, [dadosPorMes, dadosEstruturais])
 
   // ── Dimensões ativas no dadosFiltrados — base para cruzar filtros na tabela analítica ──
   const dimensoesAtivas = useMemo(() => ({
@@ -457,6 +509,8 @@ export function useDashboardData() {
   }), [dadosFiltrados])
 
   return {
+    dadosBrutos,
+    dadosEstruturaisBrutos,
     dadosFiltrados,
     dadosPorMes,
     dadosPorMesTela,

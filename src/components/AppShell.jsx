@@ -3,6 +3,7 @@ import { useState, useMemo, useEffect } from 'react'
 import { clsx } from 'clsx'
 import { SideNav } from './SideNav'
 import { Dashboard } from './Dashboard'
+import { DashboardBackup } from './DashboardBackup'
 import { DashboardV2 } from './DashboardV2'
 import { DashboardV4 } from './DashboardV4'
 import { AnaliseDesempenho } from './AnaliseDesempenho'
@@ -334,6 +335,8 @@ export function AppShell({ tela, onNavChange, data }) {
           <ErrorMessage message={error} />
         ) : tela === 'dashboard' ? (
           <Dashboard data={data} />
+        ) : tela === 'dashboard_backup' ? (
+          <DashboardBackup data={data} />
         ) : tela === 'visao_geral' ? (
           <VisaoGeral data={data} />
         ) : tela === 'dashboard_v2' ? (

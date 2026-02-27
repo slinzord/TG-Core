@@ -3,7 +3,7 @@
 arrumar cards 2027+ 
 
 
-
+fazer a table da nova inadimplencia e testar
 
 
 # 💡 Ideias Soltas

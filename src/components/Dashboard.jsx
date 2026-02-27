@@ -1,29 +1,30 @@
-// src/components/Dashboard.jsx
-import { useState } from 'react'
-import { clsx } from 'clsx'
+import { useEffect, useMemo } from 'react'
+import {
+  BarChart,
+  ComposedChart,
+  Bar,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  LabelList,
+} from 'recharts'
 import { MetricCards } from './MetricCards'
-import { FilterBar } from './FilterBar'
-import { DataTablePivot } from './DataTablePivot'
-import { GraficoCarteira } from './GraficoCarteira'
 import { formatarData, formatarPercentual } from '../utils/dataUtils'
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-function fmtRK(v) {
-  if (v == null) return '—'
-  if (v >= 1_000_000) return `R$ ${(v / 1_000_000).toFixed(1)}M`
-  if (v >= 1_000)     return `R$ ${(v / 1_000).toFixed(0)}K`
-  return 'R$ ' + new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 }).format(v)
+const BRAND = {
+  blueDeep: '#002055',
+  blueRoyal: '#1A3EB5',
+  blueOcean: '#1A6EE8',
+  aqua: '#0FE4F5',
+  grid: '#D9E4F7',
+  text: '#0F2D5E',
 }
 
-function eficCor(v) {
-  if (v == null) return '#64748b'
-  if (v >= 95) return '#065f46'
-  if (v >= 85) return '#10b981'
-  if (v >= 75) return '#f59e0b'
-  return '#ef4444'
-}
+const GESTOR_SCALE = ['#002055', '#0A316A', '#134278', '#1D5386', '#276495', '#3175A3', '#3B86B2', '#4698C0', '#52A9CF', '#5EBCDD']
 
-// ── Divisor de seção ──────────────────────────────────────────────────────────
 function SectionLabel({ label }) {
   return (
     <div className="flex items-center gap-2.5 mb-3">
@@ -35,242 +36,423 @@ function SectionLabel({ label }) {
   )
 }
 
-// ── AlertPanel ────────────────────────────────────────────────────────────────
-function AlertPanel({ alertas }) {
-  const [fechados, setFechados] = useState([])
-  if (!alertas || alertas.length === 0) return null
-  if (alertas.filter((_, i) => !fechados.includes(i)).length === 0) return null
+function normalizeText(value) {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+}
 
+function formatarMoeda(valor) {
+  if (valor == null) return '-'
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    maximumFractionDigits: 0,
+  }).format(valor)
+}
+
+function asPct(v) {
+  if (v == null || Number.isNaN(v)) return 0
+  return Math.abs(v) <= 1.5 ? v * 100 : v
+}
+
+function tipologiaOf(r) {
+  return r?.vertical || r?.tipologia || '-'
+}
+
+function media(values) {
+  return values.length ? values.reduce((s, v) => s + v, 0) / values.length : 0
+}
+
+function TipologiaBarShape(props) {
+  const { x, y, width, height, payload } = props
+  const value = payload?.percentual || 0
+  const marker = payload?.media || 0
+  const ratio = value > 0 ? Math.min(1, marker / value) : 0
+  const markerY = y + height * (1 - ratio)
   return (
-    <div className="flex flex-col gap-2 mb-6">
-      {alertas.map((alerta, i) => {
-        if (fechados.includes(i)) return null
-        const isDanger = alerta.tipo === 'danger'
-        return (
-          <div
-            key={i}
-            className={clsx(
-              'flex justify-between items-start gap-3 px-4 py-3 rounded-lg border-2 border-l-[6px]',
-              isDanger
-                ? 'bg-red-50 border-red-400 text-red-800'
-                : 'bg-amber-50 border-amber-400 text-amber-800'
-            )}
-          >
-            <p className="m-0 text-[13px] font-semibold">
-              {isDanger ? '🔴' : '⚠️'} {alerta.msg}
-            </p>
-            <button
-              onClick={() => setFechados(prev => [...prev, i])}
-              className="bg-transparent border-none cursor-pointer text-base p-0 leading-none shrink-0 opacity-60 hover:opacity-100"
-            >
-              ×
-            </button>
-          </div>
-        )
-      })}
-    </div>
+    <g>
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        rx={7}
+        ry={7}
+        fill={payload?.cor}
+        fillOpacity={payload?.ativo ? 1 : 0.45}
+        stroke={payload?.ativo ? BRAND.text : 'transparent'}
+        strokeWidth={payload?.ativo ? 1.1 : 0}
+      />
+      {value > 0 && (
+        <line
+          x1={x + 4}
+          x2={x + width - 4}
+          y1={Math.max(y + 2, Math.min(y + height - 2, markerY))}
+          y2={Math.max(y + 2, Math.min(y + height - 2, markerY))}
+          stroke="#ffffff"
+          strokeWidth={1.5}
+          strokeOpacity={0.95}
+        />
+      )}
+    </g>
   )
 }
 
-// ── Cards de Performance do Período ──────────────────────────────────────────
-function PeriodoCards({ dadosPorMesTela, periodos }) {
-  const hist = dadosPorMesTela.filter(m => m.tipo_registro === 'historico')
-  const todos = dadosPorMesTela
-
-  if (hist.length === 0) return null
-
-  const bolTotal = todos.reduce((s, m) => s + (m.boletado_mensal || 0), 0)
-  const bolMedia = todos.length > 0 ? bolTotal / todos.length : null
-  const recTotal = todos.reduce((s, m) => s + (m.recebido_total_mes || 0), 0)
-  const recMedia = todos.length > 0 ? recTotal / todos.length : null
-  const sumBol = hist.reduce((s, m) => s + (m.boletado_mensal || 0), 0)
-  const sumRec = hist.reduce((s, m) => s + ((m.recebido_em_dia_mes || 0) + (m.recebido_recuperacao || 0)), 0)
-  const efic   = sumBol > 0 ? (sumRec / sumBol) * 100 : null
-  const inadimplMes  = hist.length > 0 ? hist.reduce((s, m) => s + (m.pct_inadimplencia_mes || 0), 0) / hist.length : null
-  const inadimplAcum = hist.length > 0 ? hist.reduce((s, m) => s + (m.pct_inadimplencia_acumulada || 0), 0) / hist.length : null
-
-  const periodoLabel = periodos.includes('todos')
-    ? 'todos os meses'
-    : periodos.includes('6m')  ? 'últ. 6 meses'
-    : periodos.includes('12m') ? 'últ. 12 meses'
-    : periodos.join(' + ')
-
-  const inadimplCor = (inadimplMes ?? 0) > 10 ? '#ef4444' : (inadimplMes ?? 0) > 5 ? '#f59e0b' : '#10b981'
-  const nTodosLabel = `${todos.length} ${todos.length === 1 ? 'mês' : 'meses'}`
-  const nHistLabel  = `${hist.length} ${hist.length === 1 ? 'mês hist.' : 'meses hist.'}`
-
-  const cardBase = 'bg-white rounded-xl px-4 py-3.5 shadow-sm border'
-
+function GestorBarShape(props) {
+  const { x, y, width, height, payload } = props
+  const value = payload?.percentual || 0
+  const marker = payload?.media || 0
+  const ratio = value > 0 ? Math.min(1, marker / value) : 0
+  const markerX = x + width * ratio
   return (
-    <div className="mb-5">
-      <SectionLabel label="Performance do Período Selecionado" />
-      <div className="grid gap-3 mb-1.5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
-
-        {/* Boletado */}
-        <div className={clsx(cardBase, 'border-blue-200')}>
-          <p className="text-slate-500 text-[10px] font-bold uppercase tracking-[0.5px] m-0 mb-2">
-            Boletado · {periodoLabel}
-          </p>
-          <div className="flex gap-4 items-end">
-            <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">TOTAL</span>
-              <span className="text-blue-600 text-[22px] font-extrabold tracking-tight leading-none">
-                {fmtRK(bolTotal)}
-              </span>
-            </div>
-            <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MÉDIA</span>
-              <span className="text-blue-600 text-base font-bold">
-                {fmtRK(bolMedia)}<span className="text-[9px] text-slate-400 ml-0.5">/mês</span>
-              </span>
-            </div>
-          </div>
-          <p className="text-slate-400 text-[9px] mt-1.5 m-0">{nTodosLabel}</p>
-        </div>
-
-        {/* Recebido Total */}
-        <div className={clsx(cardBase, 'border-emerald-200')}>
-          <p className="text-slate-500 text-[10px] font-bold uppercase tracking-[0.5px] m-0 mb-2">
-            Recebido Total · {periodoLabel}
-          </p>
-          <div className="flex gap-4 items-end">
-            <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">TOTAL</span>
-              <span className="text-emerald-500 text-[22px] font-extrabold tracking-tight leading-none">
-                {fmtRK(recTotal)}
-              </span>
-            </div>
-            <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MÉDIA</span>
-              <span className="text-emerald-500 text-base font-bold">
-                {fmtRK(recMedia)}<span className="text-[9px] text-slate-400 ml-0.5">/mês</span>
-              </span>
-            </div>
-          </div>
-          <p className="text-slate-400 text-[9px] mt-1.5 m-0">{nTodosLabel}</p>
-        </div>
-
-        {/* Inadimplência */}
-        <div className={clsx(cardBase, 'border-slate-200')} style={{ borderColor: inadimplCor + '55' }}>
-          <p className="text-slate-500 text-[10px] font-bold uppercase tracking-[0.5px] m-0 mb-2">
-            Inadimplência · {periodoLabel}
-          </p>
-          <div className="flex gap-4 items-end">
-            <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MÉD. MENSAL</span>
-              <span className="text-[22px] font-extrabold tracking-tight leading-none" style={{ color: inadimplCor }}>
-                {inadimplMes != null ? formatarPercentual(inadimplMes) : '—'}
-              </span>
-            </div>
-            <div>
-              <span className="block text-slate-400 text-[8px] font-bold uppercase tracking-[0.5px] mb-px">MÉD. ACUMULADA</span>
-              <span className="text-base font-bold" style={{ color: inadimplCor }}>
-                {inadimplAcum != null ? formatarPercentual(inadimplAcum) : '—'}
-              </span>
-            </div>
-          </div>
-          <p className="text-slate-400 text-[9px] mt-1.5 m-0">{nHistLabel}</p>
-        </div>
-
-        {/* Eficiência */}
-        <div className={clsx(cardBase, 'border-slate-200')} style={{ borderColor: eficCor(efic) + '55' }}>
-          <p className="text-slate-500 text-[10px] font-bold uppercase tracking-[0.5px] m-0 mb-2">
-            Eficiência de Cobrança · {periodoLabel}
-          </p>
-          <span className="text-[22px] font-extrabold tracking-tight leading-none" style={{ color: eficCor(efic) }}>
-            {efic != null ? formatarPercentual(efic) : '—'}
-          </span>
-          <p className="text-slate-400 text-[9px] mt-1.5 m-0">
-            (Recebido em dia + Recuperação) / Boletado · {nHistLabel}
-          </p>
-        </div>
-
-      </div>
-    </div>
+    <g>
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        rx={7}
+        ry={7}
+        fill={payload?.corEscala}
+        fillOpacity={payload?.ativo ? 1 : 0.55}
+        stroke={payload?.ativo ? BRAND.text : 'transparent'}
+        strokeWidth={payload?.ativo ? 1.1 : 0}
+      />
+      {value > 0 && (
+        <line
+          x1={Math.max(x + 2, Math.min(x + width - 2, markerX))}
+          x2={Math.max(x + 2, Math.min(x + width - 2, markerX))}
+          y1={y + 2}
+          y2={y + height - 2}
+          stroke="#ffffff"
+          strokeWidth={1.5}
+          strokeOpacity={0.95}
+        />
+      )}
+    </g>
   )
 }
 
-// ── Dashboard principal ───────────────────────────────────────────────────────
 export function Dashboard({ data }) {
-  const {
-    dadosFiltrados,
-    dadosPorMes,
-    dadosPorMesTela,
-    dadosEstatisticasFiltrados,
-    dimensoesAtivas,
-    metricas,
-    filtrosDisponiveis,
-    filtros,
-    handlers,
-    totalMeses,
-  } = data
+  const { dadosBrutos, dadosEstruturaisBrutos, metricas, handlers, filtros } = data
+
+  useEffect(() => {
+    handlers.limparFiltros()
+  }, [handlers])
+
+  const estruturalBase = useMemo(() => {
+    return (dadosEstruturaisBrutos || []).filter((r) => {
+      if (!r.competencia) return false
+      if (filtros.tipologias.length && !filtros.tipologias.includes(tipologiaOf(r))) return false
+      if (filtros.gestores.length && !filtros.gestores.includes(r.gestor)) return false
+      if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
+      if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
+      return true
+    })
+  }, [dadosEstruturaisBrutos, filtros.tipologias, filtros.gestores, filtros.clusters, filtros.empreendimentos])
+
+  const tipologiaRows = useMemo(() => {
+    return (dadosEstruturaisBrutos || []).filter((r) => {
+      if (!r.competencia) return false
+      if (filtros.gestores.length && !filtros.gestores.includes(r.gestor)) return false
+      if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
+      if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
+      return true
+    })
+  }, [dadosEstruturaisBrutos, filtros.gestores, filtros.clusters, filtros.empreendimentos])
+
+  const gestorRows = useMemo(() => {
+    return (dadosEstruturaisBrutos || []).filter((r) => {
+      if (!r.competencia) return false
+      if (filtros.tipologias.length && !filtros.tipologias.includes(tipologiaOf(r))) return false
+      if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
+      if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
+      return true
+    })
+  }, [dadosEstruturaisBrutos, filtros.tipologias, filtros.clusters, filtros.empreendimentos])
+
+  const snapshotTipologiaBase = useMemo(() => {
+    if (!tipologiaRows.length) return []
+    const comp = [...new Set(tipologiaRows.map((r) => r.competencia))].sort().at(-1)
+    return tipologiaRows.filter((r) => r.competencia === comp)
+  }, [tipologiaRows])
+
+  const snapshotGestorBase = useMemo(() => {
+    if (!gestorRows.length) return []
+    const comp = [...new Set(gestorRows.map((r) => r.competencia))].sort().at(-1)
+    return gestorRows.filter((r) => r.competencia === comp)
+  }, [gestorRows])
+
+  const mediaTipologia = useMemo(() => {
+    const seed = { Todos: [], 'Incorporação': [], Condomínio: [], Loteamento: [] }
+    tipologiaRows.forEach((r) => {
+      const v = asPct(r.pct_inadimplencia_mes ?? r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_acumulada)
+      const t = normalizeText(tipologiaOf(r))
+      seed.Todos.push(v)
+      if (t.includes('incorporacao')) seed['Incorporação'].push(v)
+      if (t.includes('condominio')) seed['Condomínio'].push(v)
+      if (t.includes('loteamento')) seed.Loteamento.push(v)
+    })
+    return {
+      Todos: media(seed.Todos),
+      'Incorporação': media(seed['Incorporação']),
+      Condomínio: media(seed['Condomínio']),
+      Loteamento: media(seed.Loteamento),
+    }
+  }, [tipologiaRows])
+
+  const tipologiaChartData = useMemo(() => {
+    const seed = {
+      Todos: { label: 'Todos', values: [], cor: BRAND.blueDeep },
+      'Incorporação': { label: 'Incorporação', values: [], cor: BRAND.blueRoyal },
+      Condomínio: { label: 'Condomínio', values: [], cor: BRAND.blueOcean },
+      Loteamento: { label: 'Loteamento', values: [], cor: BRAND.aqua },
+    }
+    snapshotTipologiaBase.forEach((r) => {
+      const v = asPct(r.pct_inadimplencia_mes ?? r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_acumulada)
+      const t = normalizeText(tipologiaOf(r))
+      seed.Todos.values.push(v)
+      if (t.includes('incorporacao')) seed['Incorporação'].values.push(v)
+      if (t.includes('condominio')) seed.Condomínio.values.push(v)
+      if (t.includes('loteamento')) seed.Loteamento.values.push(v)
+    })
+    return Object.values(seed).map((s) => ({
+      label: s.label,
+      cor: s.cor,
+      percentual: media(s.values),
+      media: mediaTipologia[s.label] || 0,
+      ativo: s.label === 'Todos' ? filtros.tipologias.length === 0 : filtros.tipologias.includes(s.label),
+    }))
+  }, [snapshotTipologiaBase, mediaTipologia, filtros.tipologias])
+
+  const gestorChartData = useMemo(() => {
+    const acc = {}
+    snapshotGestorBase.forEach((r) => {
+      const g = r.gestor || 'Sem gestor'
+      if (!acc[g]) acc[g] = []
+      acc[g].push(asPct(r.pct_inadimplencia_mes ?? r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_acumulada))
+    })
+    const hist = {}
+    gestorRows.forEach((r) => {
+      const g = r.gestor || 'Sem gestor'
+      if (!hist[g]) hist[g] = []
+      hist[g].push(asPct(r.pct_inadimplencia_mes ?? r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_acumulada))
+    })
+    return Object.entries(acc)
+      .map(([gestor, vals]) => ({
+        gestor,
+        percentual: media(vals),
+        media: media(hist[gestor] || []),
+        ativo: filtros.gestores.includes(gestor),
+      }))
+      .sort((a, b) => b.percentual - a.percentual)
+      .slice(0, 10)
+      .map((r, i) => ({ ...r, corEscala: GESTOR_SCALE[Math.min(i, GESTOR_SCALE.length - 1)] }))
+  }, [snapshotGestorBase, gestorRows, filtros.gestores])
+
+  const empreendimentosRows = useMemo(() => {
+    const byEmp = {}
+    estruturalBase.forEach((r) => {
+      const k = r.nome_empreendimento || 'Sem empreendimento'
+      if (!byEmp[k]) byEmp[k] = []
+      byEmp[k].push(r)
+    })
+    return Object.entries(byEmp)
+      .map(([nome, rows]) => {
+        const ord = [...rows].sort((a, b) => (a.competencia < b.competencia ? -1 : 1))
+        const ult = ord[ord.length - 1]
+        const u12 = ord.slice(-12)
+        return {
+          nome,
+          tipologia: tipologiaOf(ult),
+          gestor: ult?.gestor || '-',
+          mediaU12m: media(u12.map((r) => asPct(r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_mes))),
+          atual: asPct(ult?.pct_inadimplencia_mes ?? ult?.media_u12m_empreendimento_pond ?? ult?.pct_inadimplencia_acumulada),
+          tendencia: ult?.tendencia || '-',
+          ranking: ult?.ranking_vertical ?? null,
+        }
+      })
+      .sort((a, b) => b.mediaU12m - a.mediaU12m)
+  }, [estruturalBase])
+
+  // Mantém CAGR de vencimento pela base mensal (carteira)
+  const baseCagr = useMemo(() => {
+    return (dadosBrutos || []).filter((r) => {
+      if (!r?.competencia) return false
+      if (filtros.tipologias.length && !filtros.tipologias.includes(r.tipologia)) return false
+      if (filtros.gestores.length && !filtros.gestores.includes(r.gestor)) return false
+      if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
+      if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
+      return true
+    })
+  }, [dadosBrutos, filtros.tipologias, filtros.gestores, filtros.clusters, filtros.empreendimentos])
+
+  const cagrRows = useMemo(() => {
+    const years = [2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030]
+    const byComp = {}
+    baseCagr.forEach((r) => {
+      if (!byComp[r.competencia]) byComp[r.competencia] = 0
+      byComp[r.competencia] += r.vencimento_acumulado || 0
+    })
+    const comps = Object.keys(byComp).sort()
+    const yearToValue = {}
+    years.forEach((y) => {
+      const compsAno = comps.filter((c) => Number(c.slice(0, 4)) === y)
+      yearToValue[y] = compsAno.length ? byComp[compsAno[compsAno.length - 1]] : null
+    })
+    const rows = years.map((year) => ({ year, valor: yearToValue[year] }))
+    const pontos = rows.map((r, i) => ({ i, v: r.valor })).filter((p) => p.v != null)
+    if (pontos.length < 2) return rows.map((r) => ({ ...r, tendencia_valor: r.valor }))
+    const n = pontos.length
+    const sumX = pontos.reduce((s, p) => s + p.i, 0)
+    const sumY = pontos.reduce((s, p) => s + p.v, 0)
+    const sumXY = pontos.reduce((s, p) => s + p.i * p.v, 0)
+    const sumXX = pontos.reduce((s, p) => s + p.i * p.i, 0)
+    const den = n * sumXX - sumX * sumX
+    const b = den === 0 ? 0 : (n * sumXY - sumX * sumY) / den
+    const a = (sumY - b * sumX) / n
+    return rows.map((r, i) => ({ ...r, tendencia_valor: a + b * i }))
+  }, [baseCagr])
+
+  const handleTipologiaClick = (row) => {
+    if (!row) return
+    if (row.label === 'Todos') return handlers.toggleTipologia(null, false)
+    handlers.toggleTipologia(row.label, false)
+  }
+
+  const handleGestorClick = (row) => {
+    if (!row?.gestor) return
+    handlers.toggleGestor(row.gestor, false)
+  }
 
   return (
     <div className="text-slate-900 px-8 py-9">
       <div className="max-w-[1600px] mx-auto">
-
-        {/* Cabeçalho */}
         <header className="mb-7">
           <div className="flex items-start justify-between">
             <div>
-              <h1 className="text-[22px] font-bold m-0 mb-1 text-slate-900 tracking-tight">
-                Dashboard Financeiro
-              </h1>
-              <p className="text-slate-500 text-[13px] m-0">
-                Análise de carteira · Recebimentos · Inadimplência · Projeções
-              </p>
+              <h1 className="text-[22px] font-bold m-0 mb-1 text-slate-900 tracking-tight">Resumo Carteira</h1>
+              <p className="text-slate-500 text-[13px] m-0">Visão executiva da carteira e inadimplência</p>
             </div>
             {metricas?.competenciaUltimo && (
               <div className="px-4 py-2 bg-slate-100 rounded-lg border border-slate-200 text-right shrink-0">
-                <div className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.6px]">
-                  Fechamento · {metricas.nMeses} {metricas.nMeses === 1 ? 'mês' : 'meses'}
-                </div>
-                <div className="text-slate-900 text-lg font-extrabold tracking-tight">
-                  {formatarData(metricas.competenciaUltimo)}
-                </div>
+                <div className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.6px]">Fechamento</div>
+                <div className="text-slate-900 text-lg font-extrabold tracking-tight">{formatarData(metricas.competenciaUltimo)}</div>
               </div>
             )}
           </div>
         </header>
 
-        {/* Alertas automáticos */}
-        <AlertPanel alertas={metricas?.alertas} />
-
-        {/* ── Indicadores Estruturais ────────────────────────────────────────── */}
         <SectionLabel label="Indicadores Estruturais" />
         <MetricCards metricas={metricas} />
 
-        {/* ── Filtros ───────────────────────────────────────────────────────── */}
-        <FilterBar
-          filtros={filtros}
-          filtrosDisponiveis={filtrosDisponiveis}
-          handlers={handlers}
-          dadosPorMes={dadosPorMes}
-        />
+        <SectionLabel label="Diagnóstico de Inadimplência (tb_ranking_inadimplencia)" />
+        <div className="grid gap-4" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)' }}>
+          <div className="bg-gradient-to-b from-white to-[#F6FAFF] border border-slate-200 rounded-xl p-4 shadow-sm">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Inadimplência atual por tipologia</p>
+              <span className="text-[10px] text-slate-400">Clique na coluna para filtrar</span>
+            </div>
+            <div className="h-[320px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={tipologiaChartData} margin={{ top: 10, right: 10, left: 8, bottom: 4 }}>
+                  <CartesianGrid stroke={BRAND.grid} strokeDasharray="2 4" vertical={false} />
+                  <XAxis dataKey="label" tick={{ fill: BRAND.text, fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
+                  <YAxis hide />
+                  <Tooltip formatter={(v) => [formatarPercentual(v), 'Inadimplência atual']} contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }} />
+                  <Bar dataKey="percentual" radius={[7, 7, 0, 0]} isAnimationActive={false} onClick={handleTipologiaClick} cursor="pointer" shape={<TipologiaBarShape />}>
+                    <LabelList dataKey="percentual" position="top" fill={BRAND.text} fontSize={11} fontWeight={700} formatter={(v) => formatarPercentual(v)} />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
 
-        {/* ── Performance do Período Selecionado ────────────────────────────── */}
-        <PeriodoCards dadosPorMesTela={dadosPorMesTela} periodos={filtros.periodos} />
+          <div className="bg-gradient-to-b from-white to-[#F6FAFF] border border-slate-200 rounded-xl p-4 shadow-sm">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Gestores por inadimplência atual</p>
+              <span className="text-[10px] text-slate-400">Clique na barra para filtrar</span>
+            </div>
+            <div className="h-[320px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={gestorChartData} layout="vertical" margin={{ top: 10, right: 36, left: 8, bottom: 4 }}>
+                  <CartesianGrid stroke={BRAND.grid} strokeDasharray="2 4" horizontal={false} />
+                  <XAxis hide type="number" />
+                  <YAxis type="category" dataKey="gestor" width={170} tick={{ fill: BRAND.text, fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip formatter={(v) => [formatarPercentual(v), 'Inadimplência atual']} contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }} />
+                  <Bar dataKey="percentual" radius={[0, 7, 7, 0]} isAnimationActive={false} onClick={handleGestorClick} cursor="pointer" shape={<GestorBarShape />}>
+                    <LabelList dataKey="percentual" position="right" fill={BRAND.text} fontSize={11} fontWeight={700} formatter={(v) => formatarPercentual(v)} />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
 
-        {/* ── Tabela ────────────────────────────────────────────────────────── */}
-        <DataTablePivot
-          dadosPorMes={dadosPorMesTela}
-          dadosDetalhados={dadosFiltrados}
-          dadosEstatisticas={dadosEstatisticasFiltrados}
-          fechamentoMes={metricas?.competenciaUltimo}
-          periodos={filtros.periodos}
-          filtrosDimensao={filtros}
-          dimensoesAtivas={dimensoesAtivas}
-        />
+        <div className="mt-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Empreendimentos no filtro atual (tb_ranking_inadimplencia)</p>
+            <span className="text-[10px] text-slate-400">{empreendimentosRows.length} itens</span>
+          </div>
+          <div className="max-h-[260px] overflow-auto border border-slate-200 rounded-lg">
+            <table className="w-full border-collapse">
+              <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Empreendimento</th>
+                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Tipologia</th>
+                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Gestor</th>
+                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Inadimplência U12M</th>
+                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Inadimplência Atual</th>
+                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Tendência</th>
+                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Ranking</th>
+                </tr>
+              </thead>
+              <tbody>
+                {empreendimentosRows.map((row, idx) => (
+                  <tr key={row.nome} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                    <td className="px-3 py-2 text-[12px] font-semibold text-slate-700">{row.nome}</td>
+                    <td className="px-3 py-2 text-[12px] text-slate-600">{row.tipologia}</td>
+                    <td className="px-3 py-2 text-[12px] text-slate-600">{row.gestor}</td>
+                    <td className="px-3 py-2 text-[12px] text-right text-slate-700">{formatarPercentual(row.mediaU12m)}</td>
+                    <td className="px-3 py-2 text-[12px] text-right text-slate-700">{formatarPercentual(row.atual)}</td>
+                    <td className="px-3 py-2 text-[12px] text-right text-slate-700">{row.tendencia}</td>
+                    <td className="px-3 py-2 text-[12px] text-right font-semibold text-slate-700">{row.ranking ?? '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
 
-        {/* ── Gráficos ──────────────────────────────────────────────────────── */}
-        <GraficoCarteira
-          dadosPorMes={dadosPorMesTela}
-          tipologiasSelecionadas={filtros.tipologias}
-        />
-
-        <footer className="mt-16 pt-5 border-t border-slate-200 text-center text-slate-400 text-xs">
-          Dashboard TG Core — React + FastAPI + Databricks
-        </footer>
+        <div className="mt-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">CAGR do vencimento acumulado (2023 a 2030)</p>
+            <span className="text-[10px] text-slate-400">Barras anuais + tendência</span>
+          </div>
+          <div className="h-[300px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={cagrRows} margin={{ top: 10, right: 12, left: 8, bottom: 8 }}>
+                <CartesianGrid stroke={BRAND.grid} strokeDasharray="2 4" vertical={false} />
+                <XAxis dataKey="year" tick={{ fill: BRAND.text, fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
+                <YAxis hide />
+                <Tooltip
+                  formatter={(value, name) => {
+                    if (name === 'tendencia_valor') return [formatarMoeda(value), 'Tendência']
+                    if (name === 'valor') return [formatarMoeda(value), 'Vencimento acumulado']
+                    return [value, name]
+                  }}
+                  labelFormatter={(label) => `Ano ${label}`}
+                  contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }}
+                />
+                <Bar dataKey="valor" name="valor" fill={BRAND.blueOcean} radius={[6, 6, 0, 0]} maxBarSize={48} />
+                <Line type="monotone" dataKey="tendencia_valor" name="tendencia_valor" stroke={BRAND.blueDeep} strokeWidth={1.4} strokeDasharray="4 4" dot={false} activeDot={false} />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
       </div>
     </div>
   )

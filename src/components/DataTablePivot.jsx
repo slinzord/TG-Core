@@ -162,6 +162,7 @@ export function DataTablePivot({
 }) {
   const [modoSintese, setModoSintese] = useState('soma')
   const [modoVisual, setModoVisual] = useState('mensal')
+  const [agruparMeses, setAgruparMeses] = useState(false)
   const [expandedMensal, setExpandedMensal] = useState(false)
   const [expandedAcum, setExpandedAcum] = useState(false)
   const [opened, setOpened] = useState({})
@@ -356,8 +357,13 @@ export function DataTablePivot({
   const td = 'p-[6px_10px] text-xs text-right font-medium whitespace-nowrap border-b border-slate-200'
   const tdSintese = 'p-[6px_10px] text-xs text-right font-bold whitespace-nowrap text-slate-800 bg-blue-100 border-y border-indigo-200'
 
-  const activeItems = modoVisual === 'mensal' ? renderItems : annualSummaryItems
-  const activeCount = modoVisual === 'mensal' ? dadosPorMes.length : annualSummaryItems.length
+  const isMensalAgrupado = modoVisual === 'mensal' && agruparMeses
+  const activeItems = modoVisual === 'mensal'
+    ? (isMensalAgrupado ? annualSummaryItems : renderItems)
+    : annualSummaryItems
+  const activeCount = modoVisual === 'mensal'
+    ? (isMensalAgrupado ? annualSummaryItems.length : dadosPorMes.length)
+    : annualSummaryItems.length
 
   const toggleOpen = (key) => setOpened(prev => ({ ...prev, [key]: !prev[key] }))
 
@@ -400,6 +406,20 @@ export function DataTablePivot({
               Consolidado anual
             </button>
           </div>
+          {modoVisual === 'mensal' && (
+            <button
+              onClick={() => setAgruparMeses(v => !v)}
+              className={clsx(
+                'px-2.5 py-1 rounded-md border text-[10px] font-bold uppercase tracking-[0.4px] transition-colors',
+                agruparMeses
+                  ? 'border-slate-700 bg-slate-700 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              )}
+              title="Agrupa os meses em blocos anuais para leitura mais compacta"
+            >
+              Agrupar meses
+            </button>
+          )}
           {fechamentoMes && (
             <span className="px-2.5 py-[3px] bg-blue-50 border border-blue-200 rounded-xl text-blue-600 text-[11px] font-bold tracking-[0.3px]">
               Fechamento: {formatarData(fechamentoMes)}
@@ -408,7 +428,7 @@ export function DataTablePivot({
         </div>
 
         <span className="text-slate-400 text-[10px]">
-          {`${activeCount} ${modoVisual === 'mensal' ? (activeCount === 1 ? 'linha' : 'linhas') : (activeCount === 1 ? 'ano' : 'anos')} · ${COLUNAS_BASE.length} colunas`}
+          {`${activeCount} ${modoVisual === 'mensal' ? (agruparMeses ? (activeCount === 1 ? 'ano agrupado' : 'anos agrupados') : (activeCount === 1 ? 'linha' : 'linhas')) : (activeCount === 1 ? 'ano' : 'anos')} · ${COLUNAS_BASE.length} colunas`}
         </span>
       </div>
 

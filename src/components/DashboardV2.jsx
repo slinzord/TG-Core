@@ -4,10 +4,12 @@ import { MetricCards } from './MetricCards'
 import { FilterBar } from './FilterBar'
 import { DataTablePivot } from './DataTablePivot'
 import { GraficoCarteira } from './GraficoCarteira'
+import { InadimplenciaAcumuladaPanel } from './InadimplenciaAcumuladaPanel'
 import { formatarData, formatarPercentual } from '../utils/dataUtils'
 
 function fmtRK(v) {
   if (v == null) return '-'
+  if (v >= 1_000_000_000) return `R$ ${(v / 1_000_000_000).toFixed(1)}B`
   if (v >= 1_000_000) return `R$ ${(v / 1_000_000).toFixed(1)}M`
   if (v >= 1_000) return `R$ ${(v / 1_000).toFixed(0)}K`
   return 'R$ ' + new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 }).format(v)
@@ -216,13 +218,7 @@ export function DashboardV2({ data }) {
             )}
           </div>
         </header>
-
-        <AlertPanel alertas={metricas?.alertas} />
-
-        <SectionLabel label="Indicadores Estruturais" />
-        <MetricCards metricas={metricas} />
-
-        <div className="sticky top-2 z-20 pb-1">
+        <div className="sticky top-0 z-30 pb-2 pt-1 bg-slate-50/95 backdrop-blur-sm">
           <FilterBar
             filtros={filtros}
             filtrosDisponiveis={filtrosDisponiveis}
@@ -231,6 +227,19 @@ export function DashboardV2({ data }) {
           />
         </div>
 
+        
+
+        <SectionLabel label="Indicadores Estruturais" />
+        <MetricCards metricas={metricas} />
+
+        
+
+        <InadimplenciaAcumuladaPanel
+          dadosPorMes={dadosPorMes}
+          dadosFiltrados={dadosFiltrados}
+          filtros={filtros}
+          handlers={handlers}
+        />
         <PeriodoCards dadosPorMesTela={dadosPorMesTela} periodos={filtros.periodos} />
 
         <SectionLabel label="Tabela Analitica" />
