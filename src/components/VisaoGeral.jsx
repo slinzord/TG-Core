@@ -33,14 +33,14 @@ function fmtPct(v) {
 // ── Helpers de agregação ──────────────────────────────────────────────────────
 function agregaRows(rows) {
   const total = rows.length
-  const tier1 = rows.filter(r => r.tier_vertical === 'TIER 1 - Performance Superior').length
-  const tier2 = rows.filter(r => r.tier_vertical === 'TIER 2 - Dentro do Padrão').length
-  const tier3 = rows.filter(r => r.tier_vertical === 'TIER 3 - Performance Crítica').length
-  const melhora = rows.filter(r => r.tendencia === 'MELHORA').length
-  const estaveis = rows.filter(r => r.tendencia === 'ESTÁVEL').length
-  const piora = rows.filter(r => r.tendencia === 'PIORA').length
+  const tier1 = rows.filter(r => r.tier_vertical_mensal === 'TIER 1 - Performance Superior').length
+  const tier2 = rows.filter(r => r.tier_vertical_mensal === 'TIER 2 - Dentro do Padrão').length
+  const tier3 = rows.filter(r => r.tier_vertical_mensal === 'TIER 3 - Performance Crítica').length
+  const melhora = rows.filter(r => r.tendencia_mensal === 'MELHORA').length
+  const estaveis = rows.filter(r => r.tendencia_mensal === 'ESTÁVEL').length
+  const piora = rows.filter(r => r.tendencia_mensal === 'PIORA').length
   const avgU12M = total
-    ? rows.reduce((s, r) => s + (r.media_u12m_empreendimento_pond || 0), 0) / total
+    ? rows.reduce((s, r) => s + (r.media_u12m_mensal_pct_pond || 0), 0) / total
     : 0
   const tendDominante = melhora >= piora && melhora >= estaveis
     ? 'MELHORA'
@@ -364,12 +364,12 @@ function EmpreendimentoList({ empreendimentos, tipologiaSel, gestorSel }) {
             </thead>
             <tbody>
               {empreendimentos.map((r, i) => {
-                const tierCfg = TIER_CFG[r.tier_vertical]
-                const tendCfg = TEND_CFG[r.tendencia]
-                const u12m = (r.media_u12m_empreendimento_pond || 0) * 100
-                const u6m  = (r.media_u6m_empreendimento_pond  || 0) * 100
+                const tierCfg = TIER_CFG[r.tier_vertical_mensal]
+                const tendCfg = TEND_CFG[r.tendencia_mensal]
+                const u12m = (r.media_u12m_mensal_pct_pond || 0) * 100
+                const u6m  = (r.media_u6m_mensal_pct_pond  || 0) * 100
                 const hist = (r.media_hist_empreendimento_pond  || 0) * 100
-                const isWorst = r.tier_vertical === 'TIER 3 - Performance Crítica' && r.tendencia === 'PIORA'
+                const isWorst = r.tier_vertical_mensal === 'TIER 3 - Performance Crítica' && r.tendencia_mensal === 'PIORA'
 
                 return (
                   <tr
@@ -493,8 +493,8 @@ export function VisaoGeral({ data }) {
     if (tipologiaSel) base = base.filter(r => r.vertical === tipologiaSel)
     if (gestorSel)    base = base.filter(r => r.gestor === gestorSel)
     return [...base].sort((a, b) => {
-      const sa = (TIER_SCORE[a.tier_vertical] || 0) * 10 + (TEND_SCORE[a.tendencia] || 0)
-      const sb = (TIER_SCORE[b.tier_vertical] || 0) * 10 + (TEND_SCORE[b.tendencia] || 0)
+      const sa = (TIER_SCORE[a.tier_vertical_mensal] || 0) * 10 + (TEND_SCORE[a.tendencia_mensal] || 0)
+      const sb = (TIER_SCORE[b.tier_vertical_mensal] || 0) * 10 + (TEND_SCORE[b.tendencia_mensal] || 0)
       return sb - sa
     })
   }, [snapshot, tipologiaSel, gestorSel])

@@ -1,4 +1,5 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
+import { clsx } from 'clsx'
 import {
   BarChart,
   ComposedChart,
@@ -24,6 +25,19 @@ const BRAND = {
 }
 
 const GESTOR_SCALE = ['#002055', '#0A316A', '#134278', '#1D5386', '#276495', '#3175A3', '#3B86B2', '#4698C0', '#52A9CF', '#5EBCDD']
+
+// Ícone ⓘ com tooltip nativo (hover para ler memória de cálculo e coluna do BD)
+function ColInfo({ tip }) {
+  return (
+    <span
+      title={tip}
+      className="ml-1 cursor-help text-slate-400 hover:text-blue-500 transition-colors select-none"
+      style={{ fontSize: '9px' }}
+    >
+      ⓘ
+    </span>
+  )
+}
 
 function SectionLabel({ label }) {
   return (
@@ -143,6 +157,34 @@ export function Dashboard({ data }) {
     handlers.limparFiltros()
   }, [handlers])
 
+  // Ctrl key tracker para multi-seleção
+  const ctrlRef = useRef(false)
+  useEffect(() => {
+    const down = (e) => { if (e.key === 'Control') ctrlRef.current = true }
+    const up   = (e) => { if (e.key === 'Control') ctrlRef.current = false }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup',   up)
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up) }
+  }, [])
+
+  // Seleção local de gestor (visual apenas — sem filtro global)
+  const [localGestorSel, setLocalGestorSel] = useState([])
+
+  // ESC limpa todas as seleções (empreendimentos + gestor do gráfico)
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        if (filtros.empreendimentos.length > 0) handlers.toggleEmpreendimento(null, false)
+        if (localGestorSel.length > 0) {
+          setLocalGestorSel([])
+          handlers.toggleGestor(null, false)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [filtros.empreendimentos, localGestorSel, handlers])
+
   const estruturalBase = useMemo(() => {
     return (dadosEstruturaisBrutos || []).filter((r) => {
       if (!r.competencia) return false
@@ -154,15 +196,16 @@ export function Dashboard({ data }) {
     })
   }, [dadosEstruturaisBrutos, filtros.tipologias, filtros.gestores, filtros.clusters, filtros.empreendimentos])
 
+  // tipologiaRows NÃO filtra por gestor: o gráfico de tipologias sempre mostra todas as barras.
+  // O realce visual é feito via gestorTipologias (dimming), não ocultando as demais.
   const tipologiaRows = useMemo(() => {
     return (dadosEstruturaisBrutos || []).filter((r) => {
       if (!r.competencia) return false
-      if (filtros.gestores.length && !filtros.gestores.includes(r.gestor)) return false
       if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
       if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
       return true
     })
-  }, [dadosEstruturaisBrutos, filtros.gestores, filtros.clusters, filtros.empreendimentos])
+  }, [dadosEstruturaisBrutos, filtros.clusters, filtros.empreendimentos])
 
   const gestorRows = useMemo(() => {
     return (dadosEstruturaisBrutos || []).filter((r) => {
@@ -186,10 +229,20 @@ export function Dashboard({ data }) {
     return gestorRows.filter((r) => r.competencia === comp)
   }, [gestorRows])
 
+  // Tipologias que pertencem ao(s) gestor(es) selecionados localmente
+  const gestorTipologias = useMemo(() => {
+    if (!localGestorSel.length) return null
+    const tips = new Set()
+    estruturalBase.forEach(r => {
+      if (localGestorSel.includes(r.gestor)) tips.add(tipologiaOf(r))
+    })
+    return tips
+  }, [localGestorSel, estruturalBase])
+
   const mediaTipologia = useMemo(() => {
     const seed = { Todos: [], 'Incorporação': [], Condomínio: [], Loteamento: [] }
     tipologiaRows.forEach((r) => {
-      const v = asPct(r.pct_inadimplencia_mes ?? r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_acumulada)
+      const v = asPct(r.inadimplencia_acumulada_pct ?? r.inadimplencia_mes_pct)
       const t = normalizeText(tipologiaOf(r))
       seed.Todos.push(v)
       if (t.includes('incorporacao')) seed['Incorporação'].push(v)
@@ -212,7 +265,7 @@ export function Dashboard({ data }) {
       Loteamento: { label: 'Loteamento', values: [], cor: BRAND.aqua },
     }
     snapshotTipologiaBase.forEach((r) => {
-      const v = asPct(r.pct_inadimplencia_mes ?? r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_acumulada)
+      const v = asPct(r.inadimplencia_acumulada_pct ?? r.inadimplencia_mes_pct)
       const t = normalizeText(tipologiaOf(r))
       seed.Todos.values.push(v)
       if (t.includes('incorporacao')) seed['Incorporação'].values.push(v)
@@ -224,38 +277,53 @@ export function Dashboard({ data }) {
       cor: s.cor,
       percentual: media(s.values),
       media: mediaTipologia[s.label] || 0,
-      ativo: s.label === 'Todos' ? filtros.tipologias.length === 0 : filtros.tipologias.includes(s.label),
+      ativo: gestorTipologias
+        ? gestorTipologias.has(s.label)
+        : s.label === 'Todos' ? filtros.tipologias.length === 0 : filtros.tipologias.includes(s.label),
     }))
-  }, [snapshotTipologiaBase, mediaTipologia, filtros.tipologias])
+  }, [snapshotTipologiaBase, mediaTipologia, filtros.tipologias, gestorTipologias])
 
   const gestorChartData = useMemo(() => {
     const acc = {}
     snapshotGestorBase.forEach((r) => {
       const g = r.gestor || 'Sem gestor'
       if (!acc[g]) acc[g] = []
-      acc[g].push(asPct(r.pct_inadimplencia_mes ?? r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_acumulada))
+      acc[g].push(asPct(r.inadimplencia_acumulada_pct ?? r.inadimplencia_mes_pct))
     })
     const hist = {}
     gestorRows.forEach((r) => {
       const g = r.gestor || 'Sem gestor'
       if (!hist[g]) hist[g] = []
-      hist[g].push(asPct(r.pct_inadimplencia_mes ?? r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_acumulada))
+      hist[g].push(asPct(r.inadimplencia_acumulada_pct ?? r.inadimplencia_mes_pct))
     })
     return Object.entries(acc)
       .map(([gestor, vals]) => ({
         gestor,
         percentual: media(vals),
         media: media(hist[gestor] || []),
-        ativo: filtros.gestores.includes(gestor),
+        ativo: localGestorSel.includes(gestor),
       }))
       .sort((a, b) => b.percentual - a.percentual)
       .slice(0, 10)
       .map((r, i) => ({ ...r, corEscala: GESTOR_SCALE[Math.min(i, GESTOR_SCALE.length - 1)] }))
-  }, [snapshotGestorBase, gestorRows, filtros.gestores])
+  }, [snapshotGestorBase, gestorRows, localGestorSel])
+
+  // Base da tabela: filtra tipologia/gestor/cluster (globais) + localGestorSel do gráfico,
+  // mas NÃO filtra por empreendimento — para não sumir linhas ao marcar checkboxes
+  const empreendimentosTableBase = useMemo(() => {
+    return (dadosEstruturaisBrutos || []).filter((r) => {
+      if (!r.competencia) return false
+      if (filtros.tipologias.length && !filtros.tipologias.includes(tipologiaOf(r))) return false
+      if (filtros.gestores.length  && !filtros.gestores.includes(r.gestor))          return false
+      if (filtros.clusters.length  && !filtros.clusters.includes(r.cluster))         return false
+      if (localGestorSel.length    && !localGestorSel.includes(r.gestor))            return false
+      return true
+    })
+  }, [dadosEstruturaisBrutos, filtros.tipologias, filtros.gestores, filtros.clusters, localGestorSel])
 
   const empreendimentosRows = useMemo(() => {
     const byEmp = {}
-    estruturalBase.forEach((r) => {
+    empreendimentosTableBase.forEach((r) => {
       const k = r.nome_empreendimento || 'Sem empreendimento'
       if (!byEmp[k]) byEmp[k] = []
       byEmp[k].push(r)
@@ -269,14 +337,14 @@ export function Dashboard({ data }) {
           nome,
           tipologia: tipologiaOf(ult),
           gestor: ult?.gestor || '-',
-          mediaU12m: media(u12.map((r) => asPct(r.media_u12m_empreendimento_pond ?? r.pct_inadimplencia_mes))),
-          atual: asPct(ult?.pct_inadimplencia_mes ?? ult?.media_u12m_empreendimento_pond ?? ult?.pct_inadimplencia_acumulada),
-          tendencia: ult?.tendencia || '-',
-          ranking: ult?.ranking_vertical ?? null,
+          mediaU12m: media(u12.map((r) => asPct(r.media_u12m_acumulada_pct_pond ?? r.inadimplencia_acumulada_pct))),
+          atual: asPct(ult?.inadimplencia_acumulada_pct ?? ult?.inadimplencia_mes_pct),
+          tendencia: ult?.tendencia_mensal || '-',
+          ranking: ult?.ranking_vertical_acumulada ?? null,
         }
       })
       .sort((a, b) => b.mediaU12m - a.mediaU12m)
-  }, [estruturalBase])
+  }, [empreendimentosTableBase])
 
   // Mantém CAGR de vencimento pela base mensal (carteira)
   const baseCagr = useMemo(() => {
@@ -320,12 +388,19 @@ export function Dashboard({ data }) {
   const handleTipologiaClick = (row) => {
     if (!row) return
     if (row.label === 'Todos') return handlers.toggleTipologia(null, false)
-    handlers.toggleTipologia(row.label, false)
+    handlers.toggleTipologia(row.label, ctrlRef.current)
   }
 
   const handleGestorClick = (row) => {
     if (!row?.gestor) return
-    handlers.toggleGestor(row.gestor, false)
+    const multi = ctrlRef.current
+    // Atualiza seleção local (dimming tipologias + filtro da tabela)
+    setLocalGestorSel(prev => {
+      if (!multi) return prev.length === 1 && prev[0] === row.gestor ? [] : [row.gestor]
+      return prev.includes(row.gestor) ? prev.filter(g => g !== row.gestor) : [...prev, row.gestor]
+    })
+    // Atualiza filtro global para que os cards de indicadores sejam recalculados
+    handlers.toggleGestor(row.gestor, multi)
   }
 
   return (
@@ -354,7 +429,7 @@ export function Dashboard({ data }) {
           <div className="bg-gradient-to-b from-white to-[#F6FAFF] border border-slate-200 rounded-xl p-4 shadow-sm">
             <div className="flex items-center justify-between mb-3">
               <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Inadimplência atual por tipologia</p>
-              <span className="text-[10px] text-slate-400">Clique na coluna para filtrar</span>
+              <span className="text-[10px] text-slate-400">Clique para filtrar · Ctrl para múltiplos</span>
             </div>
             <div className="h-[320px]">
               <ResponsiveContainer width="100%" height="100%">
@@ -374,7 +449,7 @@ export function Dashboard({ data }) {
           <div className="bg-gradient-to-b from-white to-[#F6FAFF] border border-slate-200 rounded-xl p-4 shadow-sm">
             <div className="flex items-center justify-between mb-3">
               <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Gestores por inadimplência atual</p>
-              <span className="text-[10px] text-slate-400">Clique na barra para filtrar</span>
+              <span className="text-[10px] text-slate-400">Clique para filtrar tabela · Ctrl para múltiplos</span>
             </div>
             <div className="h-[320px]">
               <ResponsiveContainer width="100%" height="100%">
@@ -395,24 +470,80 @@ export function Dashboard({ data }) {
         <div className="mt-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
           <div className="flex items-center justify-between mb-3">
             <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Empreendimentos no filtro atual (tb_ranking_inadimplencia)</p>
-            <span className="text-[10px] text-slate-400">{empreendimentosRows.length} itens</span>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-slate-400">{empreendimentosRows.length} itens</span>
+              {filtros.empreendimentos.length > 0 && (
+                <>
+                  <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded text-[10px] font-semibold">
+                    {filtros.empreendimentos.length} marcado{filtros.empreendimentos.length > 1 ? 's' : ''}
+                  </span>
+                  <button
+                    onClick={() => handlers.toggleEmpreendimento(null, false)}
+                    className="px-2 py-0.5 rounded text-[10px] font-semibold border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer transition-colors"
+                    title="Limpar seleção (Esc)"
+                  >
+                    Limpar
+                  </button>
+                </>
+              )}
+            </div>
           </div>
           <div className="max-h-[260px] overflow-auto border border-slate-200 rounded-lg">
             <table className="w-full border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200">
                 <tr>
-                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Empreendimento</th>
-                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Tipologia</th>
-                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Gestor</th>
-                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Inadimplência U12M</th>
-                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Inadimplência Atual</th>
-                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Tendência</th>
-                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">Ranking</th>
+                  <th className="px-2 py-2 w-7" />
+                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
+                    Empreendimento
+                    <ColInfo tip={"Nome do empreendimento.\nColuna BD: nome_empreendimento"} />
+                  </th>
+                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
+                    Tipologia
+                    <ColInfo tip={"Vertical do produto (Incorporação, Condomínio, Loteamento).\nColuna BD: vertical"} />
+                  </th>
+                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
+                    Gestor
+                    <ColInfo tip={"Gestor responsável pelo empreendimento.\nColuna BD: gestor"} />
+                  </th>
+                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
+                    Inadimp. U12M Acum.
+                    <ColInfo tip={"Média ponderada dos últimos 12 meses da inadimplência acumulada: SUM(vencido_acumulado) ÷ SUM(base_acumulada) nos 12 fechamentos anteriores.\nColuna BD: media_u12m_acumulada_pct_pond"} />
+                  </th>
+                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
+                    Inadimp. Acumulada
+                    <ColInfo tip={"Total vencido acumulado ÷ base acumulada total no mês de fechamento. Representa o estoque de inadimplência desde o início do empreendimento.\nColuna BD: inadimplencia_acumulada_pct"} />
+                  </th>
+                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
+                    Tendência
+                    <ColInfo tip={"Compara a média dos últimos 6 meses com a dos últimos 12 meses da inadimplência mensal. MELHORA = U6M < U12M; PIORA = U6M > U12M; ESTÁVEL = diferença ≤ threshold.\nColuna BD: tendencia_mensal"} />
+                  </th>
+                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
+                    Ranking
+                    <ColInfo tip={"Posição do empreendimento entre os da mesma vertical, ordenado pela inadimplência acumulada U12M ponderada (1 = maior inadimplência).\nColuna BD: ranking_vertical_acumulada"} />
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {empreendimentosRows.map((row, idx) => (
-                  <tr key={row.nome} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                {empreendimentosRows.map((row, idx) => {
+                  const marcado = filtros.empreendimentos.includes(row.nome)
+                  return (
+                  <tr
+                    key={row.nome}
+                    className={clsx(
+                      'transition-colors',
+                      marcado
+                        ? 'bg-blue-50 border-l-2 border-blue-500'
+                        : idx % 2 === 0 ? 'bg-white hover:bg-slate-50' : 'bg-slate-50/50 hover:bg-slate-100'
+                    )}
+                  >
+                    <td className="px-2 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        checked={marcado}
+                        onChange={() => handlers.toggleEmpreendimento(row.nome, true)}
+                        className="cursor-pointer accent-blue-600 w-3.5 h-3.5"
+                      />
+                    </td>
                     <td className="px-3 py-2 text-[12px] font-semibold text-slate-700">{row.nome}</td>
                     <td className="px-3 py-2 text-[12px] text-slate-600">{row.tipologia}</td>
                     <td className="px-3 py-2 text-[12px] text-slate-600">{row.gestor}</td>
@@ -421,7 +552,8 @@ export function Dashboard({ data }) {
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{row.tendencia}</td>
                     <td className="px-3 py-2 text-[12px] text-right font-semibold text-slate-700">{row.ranking ?? '-'}</td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>

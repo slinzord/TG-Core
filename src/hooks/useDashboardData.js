@@ -296,6 +296,8 @@ export function useDashboardData() {
       const totR     = meses.reduce((s, m) => s + m.recebido_total_mes, 0)
       const totI     = meses.reduce((s, m) => s + m.pct_inadimplencia_acumulada, 0)
       const totImes  = meses.reduce((s, m) => s + m.pct_inadimplencia_mes, 0)
+      const totIAbs    = meses.reduce((s, m) => s + (m.inadimplencia_acumulada || 0), 0)
+      const totIMesAbs = meses.reduce((s, m) => s + (m.inadimplencia_mes       || 0), 0)
       const eficM    = meses.filter(m => m.boletado_mensal > 0)
       const mediaEfic = eficM.length > 0
         ? eficM.reduce((s, m) => s + (m.recebido_em_dia_mes + m.recebido_recuperacao) / m.boletado_mensal * 100, 0) / eficM.length
@@ -307,6 +309,8 @@ export function useDashboardData() {
         mediaRecebido:       totR / nA,
         mediaInadimpl:       totI / nA,
         mediaInadimplMensal: totImes / nA,
+        mediaInadimplAbs:       totIAbs / nA,
+        mediaInadimplMensalAbs: totIMesAbs / nA,
         mediaEficiencia:     mediaEfic,
         totalVencido:        totV,
         totalBoletado:       totB,
@@ -346,6 +350,8 @@ export function useDashboardData() {
       const totR  = histM.reduce((s, m) => s + m.recebido_total_mes, 0)
       const totI    = histM.reduce((s, m) => s + m.pct_inadimplencia_acumulada, 0)
       const totImes = histM.reduce((s, m) => s + m.pct_inadimplencia_mes, 0)
+      const totIAbs    = histM.reduce((s, m) => s + (m.inadimplencia_acumulada || 0), 0)
+      const totIMesAbs = histM.reduce((s, m) => s + (m.inadimplencia_mes       || 0), 0)
       const eficM = histM.filter(m => m.boletado_mensal > 0)
       const mediaEfic = eficM.length > 0
         ? eficM.reduce((s, m) => s + (m.recebido_em_dia_mes + m.recebido_recuperacao) / m.boletado_mensal * 100, 0) / eficM.length
@@ -357,6 +363,8 @@ export function useDashboardData() {
         mediaRecebido:       histM.length > 0 ? totR / histM.length : null,
         mediaInadimpl:       histM.length > 0 ? totI / histM.length : null,
         mediaInadimplMensal: histM.length > 0 ? totImes / histM.length : null,
+        mediaInadimplAbs:       histM.length > 0 ? totIAbs / histM.length : null,
+        mediaInadimplMensalAbs: histM.length > 0 ? totIMesAbs / histM.length : null,
         mediaEficiencia:     mediaEfic,
         totalVencido:        totV,
         totalBoletado:       totB,
@@ -464,9 +472,8 @@ export function useDashboardData() {
       const c = r.competencia
       if (!c) return
       const v = toPct(
-        r.media_u12m_empreendimento_pond ??
-        r.pct_inadimplencia_mes ??
-        r.pct_inadimplencia_acumulada
+        r.inadimplencia_acumulada_pct ??
+        r.inadimplencia_mes_pct
       )
       if (v == null) return
       if (!byComp[c]) byComp[c] = []
@@ -486,7 +493,7 @@ export function useDashboardData() {
     const mediaMensalEstr = avg(serie.map((s) => s.val).filter((v) => v != null))
     const ultimoMesVals = estrut
       .filter((r) => r.competencia === ultE.comp)
-      .map((r) => toPct(r.pct_inadimplencia_mes))
+      .map((r) => toPct(r.inadimplencia_mes_pct))
       .filter((v) => v != null)
     const inadMesEstr = avg(ultimoMesVals)
 

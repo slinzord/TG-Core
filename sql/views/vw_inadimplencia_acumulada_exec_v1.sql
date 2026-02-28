@@ -1,15 +1,26 @@
 -- =============================================================================
 -- VIEW: sandbox.tgcore_mesa_equity.vw_inadimplencia_acumulada_exec_v1
--- BASE: sandbox.tgcore_mesa_equity.vw_inadimplencia_installment
+-- BASE: sandbox.tgcore_mesa_equity.vw_inadimplencia_installment_financiamento
 -- BANCO: Databricks (Spark SQL)
 --
 -- OBJETIVO:
---   Camada executiva para INADIMPLENCIA ACUMULADA por competencia (foto mensal).
+--   Camada executiva para INADIMPLENCIA por competencia (foto mensal).
+--   Expoe tanto a visao MENSAL quanto a ACUMULADA de inadimplencia.
 --   Nao soma inadimplencia do mes para formar acumulada.
 --   Usa o campo de acumulada nativo da fonte no snapshot fechado.
 --
--- BASE OFICIAL DO PERCENTUAL:
---   inadimplencia_acumulada / vencimento_acumulado
+-- CONVENCAO DE NOMES:
+--   _mes              = indicador da foto mensal (inadimplencia do mes / base do mes)
+--   _acumulada        = indicador da foto acumulada (estoque ate a competencia)
+--   _pond             = media ponderada pelo volume (SUM valor / SUM base)
+--   sem _pond         = media simples (AVG do percentual, sem ponderacao)
+--   _hist             = janela historica expanding window (desde o primeiro mes)
+--   _u6m              = janela movel dos ultimos 6 meses
+--   _u12m             = janela movel dos ultimos 12 meses
+--   _empreendimento   = calculado no nivel do empreendimento (project_id)
+--   _vertical         = calculado no nivel da vertical (tipologia)
+--   _gestor           = calculado no nivel do portfolio do gestor
+--   _cluster          = calculado no nivel do cluster geografico
 --
 -- OBS:
 --   A view consolida no grao (project_id, competencia, snapshot_date),
@@ -24,18 +35,17 @@ WITH base_snapshot AS (
     i.competencia,
     i.project_id,
     MAX(i.nome_empreendimento) AS nome_empreendimento,
-    MAX(i.gestor) AS gestor,
-    MAX(i.tipologia) AS vertical,
-    MAX(i.cluster) AS cluster,
+    MAX(i.gestor)              AS gestor,
+    MAX(i.tipologia)           AS vertical,
+    MAX(i.cluster)             AS cluster,
     i.snapshot_date,
-    SUM(i.inadimplencia_mes) AS inadimplencia_mes_valor,
-    SUM(i.vencido_mensal) AS vencimento_mes_base,
-    SUM(i.inadimplencia_acumulada) AS inadimplencia_acumulada_valor,
-    SUM(i.vencimento_acumulado) AS vencimento_acumulado_base
-  FROM sandbox.tgcore_mesa_equity.vw_inadimplencia_installment i
+    SUM(i.inadimplencia_mes_sem_financiamento)        AS inadimplencia_mes_valor,
+    SUM(i.boletado_mensal_sem_financiamento)          AS vencimento_mes_base,
+    SUM(i.inadimplencia_acumulada_sem_financiamento)  AS inadimplencia_acumulada_valor,
+    SUM(i.vencimento_acumulado_sem_financiamento)     AS vencimento_acumulado_base
+  FROM sandbox.tgcore_mesa_equity.vw_inadimplencia_installment_financiamento i
   WHERE i.nome_empreendimento IS NOT NULL
     AND i.snapshot_date = ADD_MONTHS(i.competencia, 1)
-    AND i.installment_type_description != 'Financiamento'
   GROUP BY
     i.competencia,
     i.project_id,
@@ -53,135 +63,318 @@ base_calc AS (
     snapshot_date,
     inadimplencia_mes_valor,
     vencimento_mes_base,
-    try_divide(inadimplencia_mes_valor, vencimento_mes_base) AS inadimplencia_mes_pct,
+    try_divide(inadimplencia_mes_valor,        vencimento_mes_base)        AS inadimplencia_mes_pct,
     inadimplencia_acumulada_valor,
     vencimento_acumulado_base,
-    try_divide(inadimplencia_acumulada_valor, vencimento_acumulado_base) AS inadimplencia_acumulada_pct
+    try_divide(inadimplencia_acumulada_valor,  vencimento_acumulado_base)  AS inadimplencia_acumulada_pct
   FROM base_snapshot
 ),
 
 variacoes AS (
   SELECT
     b.*,
-    -- Variacoes mensal (foto mensal)
+
+    -- ── Variacoes da mensal (MoM e YoY da foto mensal) ───────────────────────
     b.inadimplencia_mes_valor
       - LAG(b.inadimplencia_mes_valor) OVER (
-          PARTITION BY b.project_id
-          ORDER BY b.competencia
+          PARTITION BY b.project_id ORDER BY b.competencia
         ) AS delta_mom_mensal_valor,
     b.inadimplencia_mes_pct
       - LAG(b.inadimplencia_mes_pct) OVER (
-          PARTITION BY b.project_id
-          ORDER BY b.competencia
+          PARTITION BY b.project_id ORDER BY b.competencia
         ) AS delta_mom_mensal_pct,
     b.inadimplencia_mes_valor
       - LAG(b.inadimplencia_mes_valor, 12) OVER (
-          PARTITION BY b.project_id
-          ORDER BY b.competencia
+          PARTITION BY b.project_id ORDER BY b.competencia
         ) AS delta_yoy_mensal_valor,
     b.inadimplencia_mes_pct
       - LAG(b.inadimplencia_mes_pct, 12) OVER (
-          PARTITION BY b.project_id
-          ORDER BY b.competencia
+          PARTITION BY b.project_id ORDER BY b.competencia
         ) AS delta_yoy_mensal_pct,
 
-    -- Variacoes acumulada (foto acumulada)
+    -- ── Variacoes da acumulada (MoM e YoY do estoque acumulado) ──────────────
     b.inadimplencia_acumulada_valor
       - LAG(b.inadimplencia_acumulada_valor) OVER (
-          PARTITION BY b.project_id
-          ORDER BY b.competencia
-        ) AS delta_mom_valor,
+          PARTITION BY b.project_id ORDER BY b.competencia
+        ) AS delta_mom_acumulada_valor,
     b.inadimplencia_acumulada_pct
       - LAG(b.inadimplencia_acumulada_pct) OVER (
-          PARTITION BY b.project_id
-          ORDER BY b.competencia
-        ) AS delta_mom_pct,
+          PARTITION BY b.project_id ORDER BY b.competencia
+        ) AS delta_mom_acumulada_pct,
     b.inadimplencia_acumulada_valor
       - LAG(b.inadimplencia_acumulada_valor, 12) OVER (
-          PARTITION BY b.project_id
-          ORDER BY b.competencia
-        ) AS delta_yoy_valor,
+          PARTITION BY b.project_id ORDER BY b.competencia
+        ) AS delta_yoy_acumulada_valor,
     b.inadimplencia_acumulada_pct
       - LAG(b.inadimplencia_acumulada_pct, 12) OVER (
-          PARTITION BY b.project_id
-          ORDER BY b.competencia
-        ) AS delta_yoy_pct
+          PARTITION BY b.project_id ORDER BY b.competencia
+        ) AS delta_yoy_acumulada_pct
   FROM base_calc b
 ),
 
 tendencias AS (
   SELECT
     v.*,
-    -- Medias moveis ponderadas da mensal
+
+    -- ── Medias moveis do empreendimento: mensal ───────────────────────────────
     try_divide(
       SUM(v.inadimplencia_mes_valor) OVER (
-        PARTITION BY v.project_id
-        ORDER BY v.competencia
+        PARTITION BY v.project_id ORDER BY v.competencia
         RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
       ),
       SUM(v.vencimento_mes_base) OVER (
-        PARTITION BY v.project_id
-        ORDER BY v.competencia
+        PARTITION BY v.project_id ORDER BY v.competencia
         RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
       )
     ) AS media_u6m_mensal_pct_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u6m_mensal_pct,
+
     try_divide(
       SUM(v.inadimplencia_mes_valor) OVER (
-        PARTITION BY v.project_id
-        ORDER BY v.competencia
+        PARTITION BY v.project_id ORDER BY v.competencia
         RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
       ),
       SUM(v.vencimento_mes_base) OVER (
-        PARTITION BY v.project_id
-        ORDER BY v.competencia
+        PARTITION BY v.project_id ORDER BY v.competencia
         RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
       )
     ) AS media_u12m_mensal_pct_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u12m_mensal_pct,
 
-    -- Medias moveis ponderadas da acumulada
+    -- ── Medias moveis do empreendimento: acumulada ────────────────────────────
     try_divide(
       SUM(v.inadimplencia_acumulada_valor) OVER (
-        PARTITION BY v.project_id
-        ORDER BY v.competencia
+        PARTITION BY v.project_id ORDER BY v.competencia
         RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
       ),
       SUM(v.vencimento_acumulado_base) OVER (
-        PARTITION BY v.project_id
-        ORDER BY v.competencia
+        PARTITION BY v.project_id ORDER BY v.competencia
         RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
       )
     ) AS media_u6m_acumulada_pct_pond,
+    AVG(v.inadimplencia_acumulada_pct) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u6m_acumulada_pct,
+
     try_divide(
       SUM(v.inadimplencia_acumulada_valor) OVER (
-        PARTITION BY v.project_id
-        ORDER BY v.competencia
+        PARTITION BY v.project_id ORDER BY v.competencia
         RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
       ),
       SUM(v.vencimento_acumulado_base) OVER (
-        PARTITION BY v.project_id
-        ORDER BY v.competencia
+        PARTITION BY v.project_id ORDER BY v.competencia
         RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
       )
-    ) AS media_u12m_acumulada_pct_pond
+    ) AS media_u12m_acumulada_pct_pond,
+    AVG(v.inadimplencia_acumulada_pct) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u12m_acumulada_pct,
+
+    -- ── Medias historicas do empreendimento (expanding window desde o inicio) ─
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.project_id ORDER BY v.competencia
+        RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.project_id ORDER BY v.competencia
+        RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+      )
+    ) AS media_hist_empreendimento_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+    ) AS media_hist_empreendimento,
+
+    -- ── Medias historicas da vertical ─────────────────────────────────────────
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.vertical ORDER BY v.competencia
+        RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.vertical ORDER BY v.competencia
+        RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+      )
+    ) AS media_hist_vertical_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.vertical ORDER BY v.competencia
+      RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+    ) AS media_hist_vertical,
+
+    -- ── Medias historicas do gestor ───────────────────────────────────────────
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.gestor ORDER BY v.competencia
+        RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.gestor ORDER BY v.competencia
+        RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+      )
+    ) AS media_hist_gestor_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.gestor ORDER BY v.competencia
+      RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+    ) AS media_hist_gestor,
+
+    -- ── Medias historicas do cluster ──────────────────────────────────────────
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.cluster ORDER BY v.competencia
+        RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.cluster ORDER BY v.competencia
+        RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+      )
+    ) AS media_hist_cluster_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.cluster ORDER BY v.competencia
+      RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+    ) AS media_hist_cluster,
+
+    -- ── Medias U12M por dimensao ──────────────────────────────────────────────
+    -- Vertical
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.vertical ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.vertical ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+      )
+    ) AS media_u12m_vertical_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.vertical ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u12m_vertical,
+
+    -- Gestor
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.gestor ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.gestor ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+      )
+    ) AS media_u12m_gestor_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.gestor ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u12m_gestor,
+
+    -- Cluster
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.cluster ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.cluster ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+      )
+    ) AS media_u12m_cluster_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.cluster ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u12m_cluster,
+
+    -- ── Medias U6M por dimensao ───────────────────────────────────────────────
+    -- Vertical
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.vertical ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.vertical ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+      )
+    ) AS media_u6m_vertical_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.vertical ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u6m_vertical,
+
+    -- Gestor
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.gestor ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.gestor ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+      )
+    ) AS media_u6m_gestor_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.gestor ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u6m_gestor,
+
+    -- Cluster
+    try_divide(
+      SUM(v.inadimplencia_mes_valor) OVER (
+        PARTITION BY v.cluster ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+      ),
+      SUM(v.vencimento_mes_base) OVER (
+        PARTITION BY v.cluster ORDER BY v.competencia
+        RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+      )
+    ) AS media_u6m_cluster_pond,
+    AVG(v.inadimplencia_mes_pct) OVER (
+      PARTITION BY v.cluster ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+    ) AS media_u6m_cluster
   FROM variacoes v
 ),
 
+-- Benchmark da vertical: media e desvio padrao do U12M ponderado entre os
+-- empreendimentos da mesma vertical e competencia. Usado no z-score e tier_vertical.
 benchmark_vertical AS (
   SELECT
     vertical,
     competencia,
-    AVG(media_u12m_mensal_pct_pond) AS media_benchmark_u12m_mensal,
-    STDDEV(media_u12m_mensal_pct_pond) AS std_benchmark_u12m_mensal,
-    AVG(media_u12m_acumulada_pct_pond) AS media_benchmark_u12m,
-    STDDEV(media_u12m_acumulada_pct_pond) AS std_benchmark_u12m
+    AVG(media_u12m_mensal_pct_pond)       AS media_benchmark_mensal,
+    STDDEV(media_u12m_mensal_pct_pond)    AS std_benchmark_mensal,
+    AVG(media_u12m_acumulada_pct_pond)    AS media_benchmark_acumulada,
+    STDDEV(media_u12m_acumulada_pct_pond) AS std_benchmark_acumulada
   FROM tendencias
   GROUP BY vertical, competencia
+),
+
+-- Benchmark do gestor: media e desvio padrao do U12M ponderado entre os
+-- empreendimentos do mesmo gestor e competencia. Usado no z-score e tier_gestor.
+benchmark_gestor AS (
+  SELECT
+    gestor,
+    competencia,
+    AVG(media_u12m_mensal_pct_pond)       AS media_benchmark_mensal,
+    STDDEV(media_u12m_mensal_pct_pond)    AS std_benchmark_mensal,
+    AVG(media_u12m_acumulada_pct_pond)    AS media_benchmark_acumulada,
+    STDDEV(media_u12m_acumulada_pct_pond) AS std_benchmark_acumulada
+  FROM tendencias
+  GROUP BY gestor, competencia
 ),
 
 ranking_pre AS (
   SELECT
     t.*,
-    -- Ranking/tier baseados na mensal
+
+    -- ── Rankings e z-scores pela mensal ──────────────────────────────────────
     RANK() OVER (
       PARTITION BY t.vertical, t.competencia
       ORDER BY t.media_u12m_mensal_pct_pond ASC
@@ -190,95 +383,92 @@ ranking_pre AS (
       PARTITION BY t.gestor, t.competencia
       ORDER BY t.media_u12m_mensal_pct_pond ASC
     ) AS ranking_gestor_mensal,
+
     try_divide(
-      t.media_u12m_mensal_pct_pond - b.media_benchmark_u12m_mensal,
-      b.std_benchmark_u12m_mensal
+      t.media_u12m_mensal_pct_pond - bv.media_benchmark_mensal,
+      bv.std_benchmark_mensal
     ) AS z_u12m_mensal_vertical,
+    try_divide(
+      t.media_u12m_mensal_pct_pond - bg.media_benchmark_mensal,
+      bg.std_benchmark_mensal
+    ) AS z_u12m_mensal_gestor,
+
     CASE
       WHEN t.media_u6m_mensal_pct_pond < t.media_u12m_mensal_pct_pond * 0.95 THEN 'MELHORA'
       WHEN t.media_u6m_mensal_pct_pond > t.media_u12m_mensal_pct_pond * 1.05 THEN 'PIORA'
       ELSE 'ESTÁVEL'
     END AS tendencia_mensal,
 
-    -- Ranking/tier baseados na acumulada
+    -- ── Rankings e z-scores pela acumulada ───────────────────────────────────
     RANK() OVER (
       PARTITION BY t.vertical, t.competencia
       ORDER BY t.media_u12m_acumulada_pct_pond ASC
-    ) AS ranking_vertical,
+    ) AS ranking_vertical_acumulada,
     RANK() OVER (
       PARTITION BY t.gestor, t.competencia
       ORDER BY t.media_u12m_acumulada_pct_pond ASC
-    ) AS ranking_gestor,
+    ) AS ranking_gestor_acumulada,
+
     try_divide(
-      t.media_u12m_acumulada_pct_pond - b.media_benchmark_u12m,
-      b.std_benchmark_u12m
+      t.media_u12m_acumulada_pct_pond - bv.media_benchmark_acumulada,
+      bv.std_benchmark_acumulada
     ) AS z_u12m_acumulada_vertical,
+    try_divide(
+      t.media_u12m_acumulada_pct_pond - bg.media_benchmark_acumulada,
+      bg.std_benchmark_acumulada
+    ) AS z_u12m_acumulada_gestor,
+
     CASE
       WHEN t.media_u6m_acumulada_pct_pond < t.media_u12m_acumulada_pct_pond * 0.95 THEN 'MELHORA'
       WHEN t.media_u6m_acumulada_pct_pond > t.media_u12m_acumulada_pct_pond * 1.05 THEN 'PIORA'
       ELSE 'ESTÁVEL'
     END AS tendencia_acumulada
   FROM tendencias t
-  LEFT JOIN benchmark_vertical b
-    ON t.vertical = b.vertical
-   AND t.competencia = b.competencia
+  LEFT JOIN benchmark_vertical bv
+    ON t.vertical    = bv.vertical
+   AND t.competencia = bv.competencia
+  LEFT JOIN benchmark_gestor bg
+    ON t.gestor      = bg.gestor
+   AND t.competencia = bg.competencia
 ),
 
 rankings AS (
   SELECT
     r.*,
+
+    -- ── Tiers pela mensal ─────────────────────────────────────────────────────
+    -- tier_vertical_mensal: z-score do empreendimento vs peers da sua vertical
     CASE
       WHEN z_u12m_mensal_vertical <= -1 THEN 'TIER 1 - Performance Superior'
       WHEN z_u12m_mensal_vertical >=  1 THEN 'TIER 3 - Performance Crítica'
       WHEN z_u12m_mensal_vertical IS NULL THEN NULL
       ELSE 'TIER 2 - Dentro do Padrão'
     END AS tier_vertical_mensal,
+    -- tier_gestor_mensal: z-score do empreendimento vs peers do mesmo gestor
+    CASE
+      WHEN z_u12m_mensal_gestor <= -1 THEN 'TIER 1 - Performance Superior'
+      WHEN z_u12m_mensal_gestor >=  1 THEN 'TIER 3 - Performance Crítica'
+      WHEN z_u12m_mensal_gestor IS NULL THEN NULL
+      ELSE 'TIER 2 - Dentro do Padrão'
+    END AS tier_gestor_mensal,
+
+    -- ── Tiers pela acumulada ──────────────────────────────────────────────────
+    -- tier_vertical_acumulada: z-score do empreendimento vs peers da sua vertical
     CASE
       WHEN z_u12m_acumulada_vertical <= -1 THEN 'TIER 1 - Performance Superior'
       WHEN z_u12m_acumulada_vertical >=  1 THEN 'TIER 3 - Performance Crítica'
       WHEN z_u12m_acumulada_vertical IS NULL THEN NULL
       ELSE 'TIER 2 - Dentro do Padrão'
-    END AS tier_vertical_acumulada
+    END AS tier_vertical_acumulada,
+    -- tier_gestor_acumulada: z-score do empreendimento vs peers do mesmo gestor
+    CASE
+      WHEN z_u12m_acumulada_gestor <= -1 THEN 'TIER 1 - Performance Superior'
+      WHEN z_u12m_acumulada_gestor >=  1 THEN 'TIER 3 - Performance Crítica'
+      WHEN z_u12m_acumulada_gestor IS NULL THEN NULL
+      ELSE 'TIER 2 - Dentro do Padrão'
+    END AS tier_gestor_acumulada
   FROM ranking_pre r
 )
-
--- ==========================
--- DICIONARIO DE INDICADORES
--- ==========================
--- inadimplencia_acumulada_valor:
---   Estoque de inadimplencia da foto mensal da competencia (R$).
---
--- vencimento_acumulado_base:
---   Base acumulada de vencimento usada no denominador (R$).
---
--- inadimplencia_acumulada_pct:
---   Taxa acumulada da foto = inadimplencia_acumulada_valor / vencimento_acumulado_base.
---
--- delta_mom_valor / delta_mom_pct:
---   Variacao mes contra mes (R$ e p.p.) da acumulada.
---
--- delta_yoy_valor / delta_yoy_pct:
---   Variacao contra o mesmo mes do ano anterior (R$ e p.p.).
---
--- media_u6m_acumulada_pct_pond / media_u12m_acumulada_pct_pond:
---   Medias moveis ponderadas da acumulada:
---   SUM(inadimplencia_acumulada_valor) / SUM(vencimento_acumulado_base) na janela.
---
--- tendencia_acumulada:
---   MELHORA/PIORA/ESTAVEL comparando U6M vs U12M (faixa de 5%).
---
--- participacao_acumulada_gestor / vertical / total:
---   Participacao do empreendimento no estoque acumulado do gestor,
---   da vertical e da carteira total na mesma competencia.
---
--- ranking_vertical / ranking_gestor:
---   Ranking por menor U12M ponderada (melhor = 1) na competencia.
---
--- z_u12m_acumulada_vertical:
---   Z-score da U12M ponderada vs benchmark da vertical na competencia.
---
--- tier_vertical_acumulada:
---   TIER 1 (z <= -1), TIER 2 (-1 < z < 1), TIER 3 (z >= 1).
 
 SELECT
   r.competencia,
@@ -289,55 +479,94 @@ SELECT
   r.cluster,
   r.snapshot_date,
 
-  -- Bloco mensal
-  r.inadimplencia_mes_valor,         -- estoque mensal (R$)
-  r.vencimento_mes_base,             -- base mensal (R$)
-  r.inadimplencia_mes_pct,           -- taxa mensal (%)
-  r.delta_mom_mensal_valor,          -- variacao MoM mensal em R$
-  r.delta_mom_mensal_pct,            -- variacao MoM mensal em p.p.
-  r.delta_yoy_mensal_valor,          -- variacao YoY mensal em R$
-  r.delta_yoy_mensal_pct,            -- variacao YoY mensal em p.p.
-  r.media_u6m_mensal_pct_pond,       -- media movel ponderada U6M mensal (%)
-  r.media_u12m_mensal_pct_pond,      -- media movel ponderada U12M mensal (%)
-  r.tendencia_mensal,                -- melhora/piora/estavel (U6M vs U12M mensal)
+  -- ── Bloco mensal ─────────────────────────────────────────────────────────────
+  r.inadimplencia_mes_valor,              -- estoque de inadimplencia do mes (R$)
+  r.vencimento_mes_base,                  -- base de vencimento do mes (R$)
+  r.inadimplencia_mes_pct,                -- taxa mensal = valor / base (%)
+  r.delta_mom_mensal_valor,               -- variacao MoM mensal (R$)
+  r.delta_mom_mensal_pct,                 -- variacao MoM mensal (p.p.)
+  r.delta_yoy_mensal_valor,               -- variacao YoY mensal (R$)
+  r.delta_yoy_mensal_pct,                 -- variacao YoY mensal (p.p.)
+  r.media_u6m_mensal_pct_pond,            -- media ponderada U6M mensal (%)
+  r.media_u6m_mensal_pct,                 -- media simples U6M mensal (%)
+  r.media_u12m_mensal_pct_pond,           -- media ponderada U12M mensal (%)
+  r.media_u12m_mensal_pct,                -- media simples U12M mensal (%)
+  r.tendencia_mensal,                     -- MELHORA/ESTAVEL/PIORA pelo U6M vs U12M mensal
 
-  r.inadimplencia_acumulada_valor,   -- estoque acumulado (R$)
-  r.vencimento_acumulado_base,       -- base acumulada (R$)
-  r.inadimplencia_acumulada_pct,     -- taxa acumulada (%)
+  -- ── Bloco acumulada ──────────────────────────────────────────────────────────
+  r.inadimplencia_acumulada_valor,        -- estoque acumulado ate a competencia (R$)
+  r.vencimento_acumulado_base,            -- base de vencimento acumulada (R$)
+  r.inadimplencia_acumulada_pct,          -- taxa acumulada = valor / base (%)
+  r.delta_mom_acumulada_valor,            -- variacao MoM acumulada (R$)
+  r.delta_mom_acumulada_pct,              -- variacao MoM acumulada (p.p.)
+  r.delta_yoy_acumulada_valor,            -- variacao YoY acumulada (R$)
+  r.delta_yoy_acumulada_pct,              -- variacao YoY acumulada (p.p.)
+  r.media_u6m_acumulada_pct_pond,         -- media ponderada U6M acumulada (%)
+  r.media_u6m_acumulada_pct,              -- media simples U6M acumulada (%)
+  r.media_u12m_acumulada_pct_pond,        -- media ponderada U12M acumulada (%)
+  r.media_u12m_acumulada_pct,             -- media simples U12M acumulada (%)
+  r.tendencia_acumulada,                  -- MELHORA/ESTAVEL/PIORA pelo U6M vs U12M acumulada
 
-  r.delta_mom_valor,                 -- variacao MoM em R$
-  r.delta_mom_pct,                   -- variacao MoM em p.p.
-  r.delta_yoy_valor,                 -- variacao YoY em R$
-  r.delta_yoy_pct,                   -- variacao YoY em p.p.
+  -- ── Bloco historico (expanding window desde o inicio) ────────────────────────
+  r.media_hist_empreendimento_pond,       -- media ponderada historica empreendimento (%)
+  r.media_hist_empreendimento,            -- media simples historica empreendimento (%)
+  r.media_hist_vertical_pond,             -- media ponderada historica vertical (%)
+  r.media_hist_vertical,                  -- media simples historica vertical (%)
+  r.media_hist_gestor_pond,               -- media ponderada historica gestor (%)
+  r.media_hist_gestor,                    -- media simples historica gestor (%)
+  r.media_hist_cluster_pond,              -- media ponderada historica cluster (%)
+  r.media_hist_cluster,                   -- media simples historica cluster (%)
 
-  r.media_u6m_acumulada_pct_pond,    -- media movel ponderada U6M (%)
-  r.media_u12m_acumulada_pct_pond,   -- media movel ponderada U12M (%)
-  r.tendencia_acumulada,             -- melhora/piora/estavel (U6M vs U12M)
+  -- ── Bloco U12M por dimensao ───────────────────────────────────────────────────
+  r.media_u12m_vertical_pond,             -- media ponderada U12M vertical (%)
+  r.media_u12m_vertical,                  -- media simples U12M vertical (%)
+  r.media_u12m_gestor_pond,               -- media ponderada U12M gestor (%)
+  r.media_u12m_gestor,                    -- media simples U12M gestor (%)
+  r.media_u12m_cluster_pond,              -- media ponderada U12M cluster (%)
+  r.media_u12m_cluster,                   -- media simples U12M cluster (%)
 
+  -- ── Bloco U6M por dimensao ────────────────────────────────────────────────────
+  r.media_u6m_vertical_pond,              -- media ponderada U6M vertical (%)
+  r.media_u6m_vertical,                   -- media simples U6M vertical (%)
+  r.media_u6m_gestor_pond,                -- media ponderada U6M gestor (%)
+  r.media_u6m_gestor,                     -- media simples U6M gestor (%)
+  r.media_u6m_cluster_pond,               -- media ponderada U6M cluster (%)
+  r.media_u6m_cluster,                    -- media simples U6M cluster (%)
+
+  -- ── Participacao no estoque acumulado ─────────────────────────────────────────
   try_divide(
     r.inadimplencia_acumulada_valor,
-    SUM(r.inadimplencia_acumulada_valor) OVER (PARTITION BY r.gestor, r.competencia)
-  ) AS participacao_acumulada_gestor, -- fatia no estoque do gestor
+    SUM(r.inadimplencia_acumulada_valor) OVER (PARTITION BY r.gestor,   r.competencia)
+  ) AS participacao_acumulada_gestor,     -- fatia no estoque acumulado do gestor (%)
   try_divide(
     r.inadimplencia_acumulada_valor,
     SUM(r.inadimplencia_acumulada_valor) OVER (PARTITION BY r.vertical, r.competencia)
-  ) AS participacao_acumulada_vertical, -- fatia no estoque da vertical
+  ) AS participacao_acumulada_vertical,   -- fatia no estoque acumulado da vertical (%)
   try_divide(
     r.inadimplencia_acumulada_valor,
     SUM(r.inadimplencia_acumulada_valor) OVER (PARTITION BY r.competencia)
-  ) AS participacao_acumulada_total, -- fatia no estoque total da carteira
+  ) AS participacao_acumulada_total,      -- fatia no estoque acumulado total (%)
 
-  r.ranking_vertical_mensal,         -- ranking mensal na vertical (1 = melhor)
-  r.ranking_gestor_mensal,           -- ranking mensal no gestor (1 = melhor)
-  r.tier_vertical_mensal,            -- classificacao mensal por z-score
-  r.z_u12m_mensal_vertical,          -- distancia mensal em desvios do benchmark
+  -- ── Rankings (1 = menor inadimplencia = melhor) ───────────────────────────────
+  r.ranking_vertical_mensal,              -- posicao na vertical pelo U12M mensal
+  r.ranking_gestor_mensal,                -- posicao no gestor pelo U12M mensal
+  r.ranking_vertical_acumulada,           -- posicao na vertical pelo U12M acumulada
+  r.ranking_gestor_acumulada,             -- posicao no gestor pelo U12M acumulada
 
-  r.ranking_vertical,                -- ranking acumulado na vertical (1 = melhor)
-  r.ranking_gestor,                  -- ranking acumulado no gestor (1 = melhor)
-  r.tier_vertical_acumulada,         -- classificacao por z-score
-  r.z_u12m_acumulada_vertical        -- distancia em desvios do benchmark
+  -- ── Z-scores (negativo = melhor que o benchmark) ──────────────────────────────
+  r.z_u12m_mensal_vertical,              -- desvios vs media da vertical (mensal)
+  r.z_u12m_mensal_gestor,                -- desvios vs media do gestor (mensal)
+  r.z_u12m_acumulada_vertical,           -- desvios vs media da vertical (acumulada)
+  r.z_u12m_acumulada_gestor,             -- desvios vs media do gestor (acumulada)
+
+  -- ── Tiers (TIER 1 = superior, TIER 2 = padrao, TIER 3 = critico) ─────────────
+  r.tier_vertical_mensal,                -- classificacao vs peers da vertical (mensal)
+  r.tier_gestor_mensal,                  -- classificacao vs peers do gestor (mensal)
+  r.tier_vertical_acumulada,             -- classificacao vs peers da vertical (acumulada)
+  r.tier_gestor_acumulada                -- classificacao vs peers do gestor (acumulada)
+
 FROM rankings r
 ORDER BY
   r.vertical,
-  r.ranking_vertical,
+  r.ranking_vertical_acumulada,
   r.competencia;

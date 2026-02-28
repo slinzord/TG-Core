@@ -5,6 +5,9 @@ arrumar cards 2027+
 
 fazer a table da nova inadimplencia e testar
 
+como vai sumir a inadimplencia, criar um indicador de valor em aberto que nao aparece na inadimplencia e nem no vencido. inadimplencia com fiunanciamento - inadimplencia sem
+adicionar o cagr so da carteira futura lado a lado comr ecebimento acumulado
+
 
 # 💡 Ideias Soltas
 

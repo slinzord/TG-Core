@@ -1,14 +1,9 @@
 // src/components/AppShell.jsx
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo } from 'react'
 import { clsx } from 'clsx'
 import { SideNav } from './SideNav'
 import { Dashboard } from './Dashboard'
-import { DashboardBackup } from './DashboardBackup'
-import { DashboardV2 } from './DashboardV2'
-import { DashboardV4 } from './DashboardV4'
-import { DashboardV5 } from './DashboardV5'
 import { AnaliseDesempenho } from './AnaliseDesempenho'
-import { VisaoGeral } from './VisaoGeral'
 import { FilterBar } from './FilterBar'
 import { RankingCards } from './RankingCards'
 import { LoadingSpinner, ErrorMessage } from './LoadingSpinner'
@@ -100,116 +95,6 @@ function TierTendFilter({ tierSel, tendSel, onToggleTier, onToggleTend, onClear 
   )
 }
 
-function DiagnosticoFatores({ dados, filtros, handlers }) {
-  const fmtPct = (v) => (v == null || Number.isNaN(v)) ? '-' : `${(v * 100).toFixed(2)}%`
-
-  const latestSnap = useMemo(() => {
-    if (!dados?.length) return []
-    const comp = [...new Set(dados.map(r => r.competencia))].sort().at(-1)
-    return dados.filter(r => r.competencia === comp)
-  }, [dados])
-
-  const porVertical = useMemo(() => {
-    const acc = {}
-    latestSnap.forEach(r => {
-      const nome = r.vertical || 'Sem vertical'
-      if (!acc[nome]) acc[nome] = { nome, sum: 0, n: 0 }
-      acc[nome].sum += r.media_u12m_empreendimento_pond || 0
-      acc[nome].n += 1
-    })
-    return Object.values(acc)
-      .map(d => ({ ...d, metric: d.n > 0 ? d.sum / d.n : 0 }))
-      .sort((a, b) => b.metric - a.metric)
-  }, [latestSnap])
-
-  const porGestor = useMemo(() => {
-    const acc = {}
-    latestSnap.forEach(r => {
-      const nome = r.gestor || 'Sem gestor'
-      if (!acc[nome]) acc[nome] = { nome, sum: 0, n: 0 }
-      acc[nome].sum += r.media_u12m_empreendimento_pond || 0
-      acc[nome].n += 1
-    })
-    return Object.values(acc)
-      .map(d => ({ ...d, metric: d.n > 0 ? d.sum / d.n : 0 }))
-      .sort((a, b) => b.metric - a.metric)
-  }, [latestSnap])
-
-  const maxVertical = Math.max(...porVertical.map(x => x.metric), 0.0001)
-  const maxGestor = Math.max(...porGestor.map(x => x.metric), 0.0001)
-
-  const toggleVertical = (e) => {
-    const value = e.currentTarget.dataset.value
-    handlers.toggleTipologia(value, e.ctrlKey || e.metaKey)
-  }
-  const toggleGestor = (e) => {
-    const value = e.currentTarget.dataset.value
-    handlers.toggleGestor(value, e.ctrlKey || e.metaKey)
-  }
-
-  const ListCard = ({ titulo, rows, selected, maxMetric, onClick }) => (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-      <div className="flex items-center justify-between mb-3">
-        <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">{titulo}</p>
-        <span className="text-[10px] text-slate-400">U12M</span>
-      </div>
-      <div className="space-y-2">
-        {rows.slice(0, 7).map((item) => {
-          const active = selected.includes(item.nome)
-          const width = Math.max(6, (item.metric / maxMetric) * 100)
-          return (
-            <button
-              key={item.nome}
-              data-value={item.nome}
-              onClick={onClick}
-              className={clsx(
-                'w-full text-left rounded-lg border px-2.5 py-2 transition-colors',
-                active ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'
-              )}
-            >
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="text-[12px] font-semibold text-slate-700">{item.nome}</span>
-                <span className="text-[11px] font-bold text-slate-600">{fmtPct(item.metric)}</span>
-              </div>
-              <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                <div className="h-full bg-blue-500 rounded-full" style={{ width: `${width}%` }} />
-              </div>
-              <div className="mt-1 text-[10px] text-slate-500">{item.n} empreendimento{item.n > 1 ? 's' : ''}</div>
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-
-  return (
-    <div className="mb-4">
-      <div className="flex items-center gap-2.5 mb-3">
-        <span className="text-slate-400 text-[10px] font-bold uppercase tracking-[0.8px] whitespace-nowrap">
-          Diagnostico por fatores
-        </span>
-        <div className="flex-1 h-px bg-slate-200" />
-      </div>
-      <div className="grid gap-4" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)' }}>
-        <ListCard
-          titulo="Tipologia / Vertical"
-          rows={porVertical}
-          selected={filtros.tipologias}
-          maxMetric={maxVertical}
-          onClick={toggleVertical}
-        />
-        <ListCard
-          titulo="Gestor"
-          rows={porGestor}
-          selected={filtros.gestores}
-          maxMetric={maxGestor}
-          onClick={toggleGestor}
-        />
-      </div>
-    </div>
-  )
-}
-
 // ── RankingScreen ─────────────────────────────────────────────────────────────
 function RankingScreen({ data }) {
   const {
@@ -232,22 +117,10 @@ function RankingScreen({ data }) {
   )
   const clearLocal = () => { setTierSel([]); setTendSel([]) }
 
-  // Atalho de teclado (ESC) para limpar filtros locais (Tier/Tendência)
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      // Verifica se a tecla é ESC e se o foco não está em um input de texto
-      if (e.key === 'Escape' && document.activeElement.tagName !== 'INPUT') {
-        clearLocal()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [])
-
   const dadosFiltrados = useMemo(() => {
     let d = dadosEstruturais
-    if (tierSel.length) d = d.filter(r => tierSel.includes(r.tier_vertical))
-    if (tendSel.length) d = d.filter(r => tendSel.includes(r.tendencia))
+    if (tierSel.length) d = d.filter(r => tierSel.includes(r.tier_vertical_mensal))
+    if (tendSel.length) d = d.filter(r => tendSel.includes(r.tendencia_mensal))
     return d
   }, [dadosEstruturais, tierSel, tendSel])
 
@@ -296,7 +169,6 @@ function RankingScreen({ data }) {
       />
 
       <RankingCards dados={dadosFiltrados} />
-      <DiagnosticoFatores dados={dadosFiltrados} filtros={filtros} handlers={handlers} />
 
       <AnaliseDesempenho
         dados={dadosFiltrados}
@@ -311,18 +183,6 @@ function RankingScreen({ data }) {
 export function AppShell({ tela, onNavChange, data }) {
   const { loading, error } = data
 
-  // Atalho de teclado (ESC) para limpar filtros globais (Dimensões/Período)
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      // Verifica se a tecla é ESC e se o foco não está em um input de texto
-      if (e.key === 'Escape' && document.activeElement.tagName !== 'INPUT') {
-        data.handlers.limparFiltros()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [data.handlers])
-
   return (
     <div className="flex flex-row w-full h-screen overflow-hidden bg-slate-50">
       <SideNav tela={tela} onNav={onNavChange} />
@@ -336,16 +196,6 @@ export function AppShell({ tela, onNavChange, data }) {
           <ErrorMessage message={error} />
         ) : tela === 'dashboard' ? (
           <Dashboard data={data} />
-        ) : tela === 'dashboard_backup' ? (
-          <DashboardBackup data={data} />
-        ) : tela === 'visao_geral' ? (
-          <VisaoGeral data={data} />
-        ) : tela === 'dashboard_v2' ? (
-          <DashboardV2 data={data} />
-        ) : tela === 'dashboard_v4' ? (
-          <DashboardV4 data={data} />
-        ) : tela === 'dashboard_v5' ? (
-          <DashboardV5 data={data} />
         ) : (
           <RankingScreen data={data} />
         )}

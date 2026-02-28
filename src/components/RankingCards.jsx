@@ -231,16 +231,16 @@ export function RankingCards({ dados }) {
   const medias = useMemo(() => {
     if (!latestSnap.length) return null
     return {
-      u12m: avg(latestSnap.map(r => r.media_u12m_empreendimento_pond)),
-      u6m:  avg(latestSnap.map(r => r.media_u6m_empreendimento_pond)),
+      u12m: avg(latestSnap.map(r => r.media_u12m_mensal_pct_pond)),
+      u6m:  avg(latestSnap.map(r => r.media_u6m_mensal_pct_pond)),
       hist: avg(latestSnap.map(r => r.media_hist_empreendimento_pond)),
     }
   }, [latestSnap])
 
   const rankInfo = useMemo(() => {
     if (!latestSnap.length) return null
-    const ranks = latestSnap.map(r => r.ranking_vertical).filter(v => v != null).sort((a, b) => a - b)
-    const part  = latestSnap.reduce((s, r) => s + (r.participacao_inadimplencia_total || 0), 0)
+    const ranks = latestSnap.map(r => r.ranking_vertical_acumulada).filter(v => v != null).sort((a, b) => a - b)
+    const part  = latestSnap.reduce((s, r) => s + (r.participacao_acumulada_total || 0), 0)
     return {
       n:    latestSnap.length,
       best: ranks[0] ?? null,
@@ -253,7 +253,7 @@ export function RankingCards({ dados }) {
     if (!latestSnap.length) return null
     const map = {}
     latestSnap.forEach(r => {
-      const k = r.tier_vertical || '—'
+      const k = r.tier_vertical_mensal || '—'
       if (!map[k]) map[k] = []
       map[k].push(r.nome_empreendimento)
     })
@@ -264,7 +264,7 @@ export function RankingCards({ dados }) {
     if (!latestSnap.length) return null
     const map = {}
     latestSnap.forEach(r => {
-      const k = r.tendencia || '—'
+      const k = r.tendencia_mensal || '—'
       if (!map[k]) map[k] = []
       map[k].push(r.nome_empreendimento)
     })

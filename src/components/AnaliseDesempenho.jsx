@@ -192,7 +192,7 @@ const TD_ROW = 'py-[7px] px-2.5 text-xs'
 //  ABA 1: RANKING GERAL
 // ══════════════════════════════════════════════════════════════════════════════
 function RankingGeral({ dados }) {
-  const [sort, setSort]               = useState(['ranking_vertical', 'asc'])
+  const [sort, setSort]               = useState(['ranking_vertical_acumulada', 'asc'])
   const [filtroVertical, setFiltroVertical] = useState('todos')
   const [visao, setVisao]             = useState('empreendimento')
 
@@ -241,11 +241,11 @@ function RankingGeral({ dados }) {
     const ranked = Object.values(byG)
       .map(({ gestor, rows, media_hist, media_u6m, media_u12m }) => {
         const n = rows.length
-        const avgPct = rows.reduce((s, r) => s + (r.pct_inadimplencia_mes || 0), 0) / n
+        const avgPct = rows.reduce((s, r) => s + (r.inadimplencia_mes_pct || 0), 0) / n
         const avgVar = rows.reduce((s, r) => s + (r.var_pct_mes || 0), 0) / n
-        const sumPart = rows.reduce((s, r) => s + (r.participacao_inadimplencia_total || 0), 0)
+        const sumPart = rows.reduce((s, r) => s + (r.participacao_acumulada_total || 0), 0)
         const tc = {}
-        rows.forEach(r => { if (r.tendencia) tc[r.tendencia] = (tc[r.tendencia] || 0) + 1 })
+        rows.forEach(r => { if (r.tendencia_mensal) tc[r.tendencia_mensal] = (tc[r.tendencia_mensal] || 0) + 1 })
         const tendencia = Object.entries(tc).sort(([,a],[,b]) => b - a)[0]?.[0] ?? null
         return { gestor, nEmprend: n, pct_inadimplencia_mes: avgPct, var_pct_mes: avgVar,
           media_hist, media_u6m, media_u12m, tendencia,
@@ -377,26 +377,26 @@ function RankingGeral({ dados }) {
               <tr>
                 <SortTh label="Empreendimento" sortKey="nome_empreendimento" sortState={sort} onSort={toggleSort} style={thSticky} />
                 <SortTh label="Vertical"   sortKey="vertical"            sortState={sort} onSort={toggleSort} />
-                <SortTh label="Tier"       sortKey="tier_vertical"       sortState={sort} onSort={toggleSort} info={INFO.tier} />
-                <SortTh label={"Rank\nVert."} sortKey="ranking_vertical" sortState={sort} onSort={toggleSort} info={INFO.rankVertical} />
-                <SortTh label={"Rank\nGest."} sortKey="ranking_gestor"   sortState={sort} onSort={toggleSort} info={INFO.rankGestor} />
-                <SortTh label={"% Inadimp\nMensal"} sortKey="pct_inadimplencia_mes" sortState={sort} onSort={toggleSort} />
+                <SortTh label="Tier"       sortKey="tier_vertical_mensal"       sortState={sort} onSort={toggleSort} info={INFO.tier} />
+                <SortTh label={"Rank\nVert."} sortKey="ranking_vertical_acumulada" sortState={sort} onSort={toggleSort} info={INFO.rankVertical} />
+                <SortTh label={"Rank\nGest."} sortKey="ranking_gestor_acumulada"   sortState={sort} onSort={toggleSort} info={INFO.rankGestor} />
+                <SortTh label={"% Inadimp\nMensal"} sortKey="inadimplencia_mes_pct" sortState={sort} onSort={toggleSort} />
                 <SortTh label={"Var.\nMoM"} sortKey="var_pct_mes"        sortState={sort} onSort={toggleSort} info="Variação vs mês anterior." />
-                <SortTh label={"U6M\n(pond)"} sortKey="media_u6m_empreendimento_pond" sortState={sort} onSort={toggleSort} info="Média ponderada últimos 6 meses." />
-                <SortTh label={"U12M\n(pond)"} sortKey="media_u12m_empreendimento_pond" sortState={sort} onSort={toggleSort} info="Média ponderada últimos 12 meses." />
+                <SortTh label={"U6M\n(pond)"} sortKey="media_u6m_mensal_pct_pond" sortState={sort} onSort={toggleSort} info="Média ponderada últimos 6 meses." />
+                <SortTh label={"U12M\n(pond)"} sortKey="media_u12m_mensal_pct_pond" sortState={sort} onSort={toggleSort} info="Média ponderada últimos 12 meses." />
                 <SortTh label={"Média\nHist."} sortKey="media_hist_empreendimento_pond" sortState={sort} onSort={toggleSort} info={INFO.mediaHist} />
-                <SortTh label="Tendência"  sortKey="tendencia"           sortState={sort} onSort={toggleSort} info={INFO.tendencia} />
-                <SortTh label={"Part.\nVert."} sortKey="participacao_inadimplencia_vertical" sortState={sort} onSort={toggleSort} info="% da inadimplência da vertical." />
-                <SortTh label={"Part.\nTotal"} sortKey="participacao_inadimplencia_total"    sortState={sort} onSort={toggleSort} info="% da inadimplência total do portfólio." />
+                <SortTh label="Tendência"  sortKey="tendencia_mensal"           sortState={sort} onSort={toggleSort} info={INFO.tendencia} />
+                <SortTh label={"Part.\nVert."} sortKey="participacao_acumulada_vertical" sortState={sort} onSort={toggleSort} info="% da inadimplência da vertical." />
+                <SortTh label={"Part.\nTotal"} sortKey="participacao_acumulada_total"    sortState={sort} onSort={toggleSort} info="% da inadimplência total do portfólio." />
               </tr>
             </thead>
             <tbody>
               {ordenadoEmprend.map((row, i) => {
-                const tierSt = TIER_STYLE[row.tier_vertical] || {}
-                const tendSt = TEND_STYLE[row.tendencia] || {}
+                const tierSt = TIER_STYLE[row.tier_vertical_mensal] || {}
+                const tendSt = TEND_STYLE[row.tendencia_mensal] || {}
                 const isOdd  = i % 2 === 0
                 const prev   = snapshotAnterior[row.nome_empreendimento]
-                const corPct = pctCor(row.pct_inadimplencia_mes)
+                const corPct = pctCor(row.inadimplencia_mes_pct)
                 return (
                   <tr key={i} className={isOdd ? 'bg-slate-50/50' : 'bg-white'}>
                     <td className={clsx(TD_ROW, 'font-semibold text-slate-800 sticky left-0 border-r border-slate-200', isOdd ? 'bg-slate-50' : 'bg-white')}>
@@ -406,49 +406,49 @@ function RankingGeral({ dados }) {
                       {row.vertical ?? '—'}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center')}>
-                      {row.tier_vertical ? (
+                      {row.tier_vertical_mensal ? (
                         <span className="px-[7px] py-[2px] rounded-[10px] text-[10px] font-bold"
                           style={{ background: tierSt.bg, color: tierSt.color, border: `1px solid ${tierSt.border}` }}>
-                          {row.tier_vertical}
+                          {row.tier_vertical_mensal}
                         </span>
                       ) : '—'}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center font-bold text-slate-800')}>
-                      {row.ranking_vertical != null
-                        ? <span>#{row.ranking_vertical}<RankDelta atual={row.ranking_vertical} anterior={prev?.ranking_vertical} /></span>
+                      {row.ranking_vertical_acumulada != null
+                        ? <span>#{row.ranking_vertical_acumulada}<RankDelta atual={row.ranking_vertical_acumulada} anterior={prev?.ranking_vertical_acumulada} /></span>
                         : '—'}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center text-slate-600')}>
-                      {row.ranking_gestor != null
-                        ? <span>#{row.ranking_gestor}<RankDelta atual={row.ranking_gestor} anterior={prev?.ranking_gestor} /></span>
+                      {row.ranking_gestor_acumulada != null
+                        ? <span>#{row.ranking_gestor_acumulada}<RankDelta atual={row.ranking_gestor_acumulada} anterior={prev?.ranking_gestor_acumulada} /></span>
                         : '—'}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center font-bold')} style={{ color: corPct }}>
-                      {fmtPct(row.pct_inadimplencia_mes)}
+                      {fmtPct(row.inadimplencia_mes_pct)}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center text-[11px]')}
                       style={{ color: row.var_pct_mes > 0 ? '#dc2626' : row.var_pct_mes < 0 ? '#16a34a' : '#94a3b8' }}>
                       {row.var_pct_mes != null ? (row.var_pct_mes > 0 ? '+' : '') + fmtPct(row.var_pct_mes) : '—'}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center text-slate-700')}>
-                      {fmtPct(row.media_u6m_empreendimento_pond)}
+                      {fmtPct(row.media_u6m_mensal_pct_pond)}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center text-slate-700')}>
-                      {fmtPct(row.media_u12m_empreendimento_pond)}
+                      {fmtPct(row.media_u12m_mensal_pct_pond)}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center text-slate-500 text-[11px]')}>
                       {fmtPct(row.media_hist_empreendimento_pond)}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center')}>
-                      {row.tendencia
-                        ? <span className="font-bold" style={{ color: tendSt.color }}>{tendSt.icon} {row.tendencia}</span>
+                      {row.tendencia_mensal
+                        ? <span className="font-bold" style={{ color: tendSt.color }}>{tendSt.icon} {row.tendencia_mensal}</span>
                         : '—'}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center text-slate-500 text-[11px]')}>
-                      {row.participacao_inadimplencia_vertical != null ? fmtPct(row.participacao_inadimplencia_vertical) : '—'}
+                      {row.participacao_acumulada_vertical != null ? fmtPct(row.participacao_acumulada_vertical) : '—'}
                     </td>
                     <td className={clsx(TD_ROW, 'text-center text-slate-500 text-[11px]')}>
-                      {row.participacao_inadimplencia_total != null ? fmtPct(row.participacao_inadimplencia_total) : '—'}
+                      {row.participacao_acumulada_total != null ? fmtPct(row.participacao_acumulada_total) : '—'}
                     </td>
                   </tr>
                 )
@@ -568,9 +568,9 @@ function Comparativo({ dados }) {
       const ponto = { comp }
       ativas.forEach(val => {
         const linhas = dados.filter(r => r[key] === val && r.competencia.slice(0, 7) === comp)
-        const n = linhas.filter(r => r.pct_inadimplencia_mes != null).length
+        const n = linhas.filter(r => r.inadimplencia_mes_pct != null).length
         ponto[val] = n > 0
-          ? +(linhas.reduce((s, r) => s + (r.pct_inadimplencia_mes || 0), 0) / n * 100).toFixed(4)
+          ? +(linhas.reduce((s, r) => s + (r.inadimplencia_mes_pct || 0), 0) / n * 100).toFixed(4)
           : null
       })
       return ponto
@@ -584,19 +584,19 @@ function Comparativo({ dados }) {
       if (!linhas.length) return { _label: val }
       if (modo === 'gestor') {
         const n = linhas.length
-        const avgPct  = linhas.reduce((s, r) => s + (r.pct_inadimplencia_mes || 0), 0) / n
+        const avgPct  = linhas.reduce((s, r) => s + (r.inadimplencia_mes_pct || 0), 0) / n
         const avgU6m  = linhas.reduce((s, r) => s + (r.media_u6m_gestor_pond || 0), 0) / n
         const avgU12m = linhas.reduce((s, r) => s + (r.media_u12m_gestor_pond || 0), 0) / n
         const avgHist = linhas.reduce((s, r) => s + (r.media_hist_gestor_pond || 0), 0) / n
         const tc = {}
-        linhas.forEach(r => { if (r.tendencia) tc[r.tendencia] = (tc[r.tendencia] || 0) + 1 })
+        linhas.forEach(r => { if (r.tendencia_mensal) tc[r.tendencia_mensal] = (tc[r.tendencia_mensal] || 0) + 1 })
         const tendencia = Object.entries(tc).sort(([,a],[,b]) => b-a)[0]?.[0] ?? null
         return { _label: val, pct_inadimplencia_mes: avgPct, media_u6m: avgU6m,
           media_u12m: avgU12m, media_hist: avgHist, tendencia, nEmprend: n }
       }
       const row = linhas[0]
-      return { _label: val, ...row, media_u6m: row.media_u6m_empreendimento_pond,
-        media_u12m: row.media_u12m_empreendimento_pond, media_hist: row.media_hist_empreendimento_pond }
+      return { _label: val, ...row, media_u6m: row.media_u6m_mensal_pct_pond,
+        media_u12m: row.media_u12m_mensal_pct_pond, media_hist: row.media_hist_empreendimento_pond }
     })
   }, [dados, ativas, ultimaComp, modo])
 
@@ -684,7 +684,7 @@ function Comparativo({ dados }) {
             </thead>
             <tbody>
               {snapshots.map((row, i) => {
-                const tierSt = TIER_STYLE[row.tier_vertical] || {}
+                const tierSt = TIER_STYLE[row.tier_vertical_mensal] || {}
                 const tendSt = TEND_STYLE[row.tendencia] || {}
                 const pct    = row.pct_inadimplencia_mes
                 const corP   = pctCor(pct)
@@ -698,9 +698,9 @@ function Comparativo({ dados }) {
                     <td className="py-[7px] px-[9px] text-center">
                       {modo === 'gestor'
                         ? <span className="text-slate-600">{row.nEmprend}</span>
-                        : row.tier_vertical
+                        : row.tier_vertical_mensal
                           ? <span className="px-1.5 py-[2px] rounded-lg text-[10px] font-bold"
-                              style={{ background: tierSt.bg, color: tierSt.color }}>{row.tier_vertical}</span>
+                              style={{ background: tierSt.bg, color: tierSt.color }}>{row.tier_vertical_mensal}</span>
                           : '—'
                       }
                     </td>
@@ -754,7 +754,7 @@ function EvolucaoTemporal({ dados }) {
       linhas.forEach(r => {
         const c = r.competencia.slice(0, 7)
         if (!byComp[c]) byComp[c] = { sum: 0, count: 0 }
-        if (r.pct_inadimplencia_mes != null) { byComp[c].sum += r.pct_inadimplencia_mes; byComp[c].count++ }
+        if (r.inadimplencia_mes_pct != null) { byComp[c].sum += r.inadimplencia_mes_pct; byComp[c].count++ }
       })
       return {
         val,

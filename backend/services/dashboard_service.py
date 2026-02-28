@@ -11,9 +11,8 @@ from db.connection import get_connection
 
 MENSAL_VIEW      = "sandbox.tgcore_mesa_equity.vw_carteira_mensal"
 TOTAL_VIEW       = "sandbox.tgcore_mesa_equity.vw_carteira_total"
-STATS_TABLE      = "sandbox.tgcore_mesa_equity.tb_estatisticas_inadimplencia_consolidada"
-ESTRUTURAL_VIEW  = "sandbox.tgcore_mesa_equity.tb_ranking_inadimplencia"
-INAD_TABLE       = "sandbox.tgcore_mesa_equity.tb_ranking_inadimplencia"
+STATS_TABLE      = "sandbox.tgcore_mesa_equity.tb_inadimplencia_fisica_financiamento"
+ESTRUTURAL_VIEW  = "sandbox.tgcore_mesa_equity.tb_inadimplencia_fisica_financiamento"
 
 CACHE_TTL = 300  # segundos (5 minutos)
 
@@ -23,7 +22,6 @@ _cache = {
     "total":        {"data": None, "timestamp": 0},
     "estatisticas": {"data": None, "timestamp": 0},
     "estrutural":   {"data": None, "timestamp": 0},
-    "inadimplencia": {"data": None, "timestamp": 0},
 }
 
 
@@ -134,74 +132,6 @@ def _df_para_lista(df: pd.DataFrame) -> list:
     return result
 
 
-def _sobrescrever_inadimplencia_com_tabela(df_mensal: pd.DataFrame) -> pd.DataFrame:
-    """
-    Mantém a base mensal da carteira, mas substitui métricas de inadimplência
-    pela tabela oficial de ranking de inadimplência quando houver correspondência.
-    """
-    df_inad = _carregar_view(INAD_TABLE, "inadimplencia")
-    if df_mensal.empty or df_inad.empty:
-        return df_mensal
-
-    # Alinha nomenclatura de tipologia/vertical para facilitar merge
-    if "vertical" in df_inad.columns and "tipologia" not in df_inad.columns:
-        df_inad = df_inad.rename(columns={"vertical": "tipologia"})
-
-    # Chaves candidatas (ordem de prioridade)
-    chaves_prioritarias = [
-        "competencia",
-        "project_id",
-        "nome_empreendimento",
-        "gestor",
-        "cluster",
-        "tipologia",
-    ]
-    chaves_merge = [c for c in chaves_prioritarias if c in df_mensal.columns and c in df_inad.columns]
-
-    # Precisamos de pelo menos competência + uma chave de entidade
-    if "competencia" not in chaves_merge or len(chaves_merge) < 2:
-        return df_mensal
-
-    colunas_inad = [
-        "inadimplencia_mes",
-        "pct_inadimplencia_mes",
-        "inadimplencia_acumulada",
-        "pct_inadimplencia_acumulada",
-        "pct_inadimplencia_acumulada_ativa",
-    ]
-    colunas_presentes = [c for c in colunas_inad if c in df_inad.columns]
-    if not colunas_presentes:
-        return df_mensal
-
-    # Reduz granularidade da tabela de inadimplência para as mesmas chaves da mensal
-    agg_dict = {}
-    for c in colunas_presentes:
-        if c.startswith("pct_"):
-            agg_dict[c] = "mean"
-        else:
-            agg_dict[c] = "sum"
-
-    df_inad_agg = (
-        df_inad[chaves_merge + colunas_presentes]
-        .groupby(chaves_merge, dropna=False, as_index=False)
-        .agg(agg_dict)
-    )
-
-    # Merge e sobrescrita seletiva (valor da tabela oficial tem prioridade quando não-nulo)
-    sufixo = "_inad_oficial"
-    df = df_mensal.merge(df_inad_agg, on=chaves_merge, how="left", suffixes=("", sufixo))
-    for c in colunas_presentes:
-        col_oficial = f"{c}{sufixo}"
-        if col_oficial in df.columns:
-            if c in df.columns:
-                df[c] = df[col_oficial].combine_first(df[c])
-            else:
-                df[c] = df[col_oficial]
-            df = df.drop(columns=[col_oficial])
-
-    return df
-
-
 # ──────────────────────────────────────────────
 # Funções públicas (chamadas pelo router)
 # ──────────────────────────────────────────────
@@ -214,7 +144,6 @@ def get_dados_mensal(
     empreendimento: str = None,
 ) -> list:
     df = _carregar_view(MENSAL_VIEW, "mensal")
-    df = _sobrescrever_inadimplencia_com_tabela(df)
     df = _aplicar_filtros(df, tipologia, holding, cluster, gestor, empreendimento)
     return _df_para_lista(df)
 
