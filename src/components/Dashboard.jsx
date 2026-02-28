@@ -150,12 +150,26 @@ function GestorBarShape(props) {
   )
 }
 
+function SortIndicator({ currentSort, columnKey }) {
+  if (currentSort.key !== columnKey) {
+    return <span className="ml-1 text-slate-300 text-[9px] opacity-0 group-hover:opacity-100 transition-opacity">⇅</span>
+  }
+  return (
+    <span className="ml-1 text-blue-600 text-[9px]">
+      {currentSort.direction === 'asc' ? '▲' : '▼'}
+    </span>
+  )
+}
+
 export function Dashboard({ data }) {
   const { dadosBrutos, dadosEstruturaisBrutos, metricas, handlers, filtros } = data
 
   useEffect(() => {
     handlers.limparFiltros()
   }, [handlers])
+
+  // Estado para ordenação da tabela (Padrão: Inadimp. U12M decrescente)
+  const [sortConfig, setSortConfig] = useState({ key: 'mediaU12m', direction: 'desc' })
 
   // Ctrl key tracker para multi-seleção
   const ctrlRef = useRef(false)
@@ -170,10 +184,11 @@ export function Dashboard({ data }) {
   // Seleção local de gestor (visual apenas — sem filtro global)
   const [localGestorSel, setLocalGestorSel] = useState([])
 
-  // ESC limpa todas as seleções (empreendimentos + gestor do gráfico)
+  // ESC limpa todas as seleções (tipologias + empreendimentos + gestor do gráfico)
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        if (filtros.tipologias.length > 0) handlers.toggleTipologia(null, false)
         if (filtros.empreendimentos.length > 0) handlers.toggleEmpreendimento(null, false)
         if (localGestorSel.length > 0) {
           setLocalGestorSel([])
@@ -183,7 +198,7 @@ export function Dashboard({ data }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [filtros.empreendimentos, localGestorSel, handlers])
+  }, [filtros.tipologias, filtros.empreendimentos, localGestorSel, handlers])
 
   const estruturalBase = useMemo(() => {
     return (dadosEstruturaisBrutos || []).filter((r) => {
@@ -328,23 +343,35 @@ export function Dashboard({ data }) {
       if (!byEmp[k]) byEmp[k] = []
       byEmp[k].push(r)
     })
-    return Object.entries(byEmp)
-      .map(([nome, rows]) => {
-        const ord = [...rows].sort((a, b) => (a.competencia < b.competencia ? -1 : 1))
-        const ult = ord[ord.length - 1]
-        const u12 = ord.slice(-12)
-        return {
-          nome,
-          tipologia: tipologiaOf(ult),
-          gestor: ult?.gestor || '-',
-          mediaU12m: media(u12.map((r) => asPct(r.media_u12m_acumulada_pct_pond ?? r.inadimplencia_acumulada_pct))),
-          atual: asPct(ult?.inadimplencia_acumulada_pct ?? ult?.inadimplencia_mes_pct),
-          tendencia: ult?.tendencia_mensal || '-',
-          ranking: ult?.ranking_vertical_acumulada ?? null,
-        }
-      })
-      .sort((a, b) => b.mediaU12m - a.mediaU12m)
-  }, [empreendimentosTableBase])
+    const rows = Object.entries(byEmp).map(([nome, rows]) => {
+      const ord = [...rows].sort((a, b) => (a.competencia < b.competencia ? -1 : 1))
+      const ult = ord[ord.length - 1]
+      const u12 = ord.slice(-12)
+      return {
+        nome,
+        tipologia: tipologiaOf(ult),
+        gestor: ult?.gestor || '-',
+        mediaU12m: media(u12.map((r) => asPct(r.media_u12m_acumulada_pct_pond ?? r.inadimplencia_acumulada_pct))),
+        atual: asPct(ult?.inadimplencia_acumulada_pct ?? ult?.inadimplencia_mes_pct),
+        valor: ult?.inadimplencia_acumulada_valor ?? 0,
+        tendencia: ult?.tendencia_mensal || '-',
+        ranking: ult?.ranking_vertical_acumulada ?? null,
+      }
+    })
+    return rows.sort((a, b) => {
+      const valA = a[sortConfig.key]
+      const valB = b[sortConfig.key]
+      if (valA === valB) return 0
+      if (valA === null || valA === undefined) return 1
+      if (valB === null || valB === undefined) return -1
+      if (typeof valA === 'string') {
+        return sortConfig.direction === 'asc'
+          ? valA.localeCompare(valB)
+          : valB.localeCompare(valA)
+      }
+      return sortConfig.direction === 'asc' ? valA - valB : valB - valA
+    })
+  }, [empreendimentosTableBase, sortConfig])
 
   // Mantém CAGR de vencimento pela base mensal (carteira)
   const baseCagr = useMemo(() => {
@@ -401,6 +428,13 @@ export function Dashboard({ data }) {
     })
     // Atualiza filtro global para que os cards de indicadores sejam recalculados
     handlers.toggleGestor(row.gestor, multi)
+  }
+
+  const handleSort = (key) => {
+    setSortConfig((prev) => ({
+      key,
+      direction: prev.key === key && prev.direction === 'desc' ? 'asc' : 'desc',
+    }))
   }
 
   return (
@@ -492,34 +526,30 @@ export function Dashboard({ data }) {
             <table className="w-full border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200">
                 <tr>
-                  <th className="px-2 py-2 w-7" />
-                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
-                    Empreendimento
-                    <ColInfo tip={"Nome do empreendimento.\nColuna BD: nome_empreendimento"} />
+                  <th className="px-2 py-2 w-7 bg-slate-50" />
+                  <th className="group text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('nome')}>
+                    <div className="flex items-center">Empreendimento<ColInfo tip={"Nome do empreendimento.\nColuna BD: nome_empreendimento"} /><SortIndicator currentSort={sortConfig} columnKey="nome" /></div>
                   </th>
-                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
-                    Tipologia
-                    <ColInfo tip={"Vertical do produto (Incorporação, Condomínio, Loteamento).\nColuna BD: vertical"} />
+                  <th className="group text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('tipologia')}>
+                    <div className="flex items-center">Tipologia<ColInfo tip={"Vertical do produto (Incorporação, Condomínio, Loteamento).\nColuna BD: vertical"} /><SortIndicator currentSort={sortConfig} columnKey="tipologia" /></div>
                   </th>
-                  <th className="text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
-                    Gestor
-                    <ColInfo tip={"Gestor responsável pelo empreendimento.\nColuna BD: gestor"} />
+                  <th className="group text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('gestor')}>
+                    <div className="flex items-center">Gestor<ColInfo tip={"Gestor responsável pelo empreendimento.\nColuna BD: gestor"} /><SortIndicator currentSort={sortConfig} columnKey="gestor" /></div>
                   </th>
-                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
-                    Inadimp. U12M Acum.
-                    <ColInfo tip={"Média ponderada dos últimos 12 meses da inadimplência acumulada: SUM(vencido_acumulado) ÷ SUM(base_acumulada) nos 12 fechamentos anteriores.\nColuna BD: media_u12m_acumulada_pct_pond"} />
+                  <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('mediaU12m')}>
+                    <div className="flex items-center justify-end">Inadimp. U12M Acum.<ColInfo tip={"Média ponderada dos últimos 12 meses da inadimplência acumulada.\nColuna BD: media_u12m_acumulada_pct_pond"} /><SortIndicator currentSort={sortConfig} columnKey="mediaU12m" /></div>
                   </th>
-                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
-                    Inadimp. Acumulada
-                    <ColInfo tip={"Total vencido acumulado ÷ base acumulada total no mês de fechamento. Representa o estoque de inadimplência desde o início do empreendimento.\nColuna BD: inadimplencia_acumulada_pct"} />
+                  <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('atual')}>
+                    <div className="flex items-center justify-end">Inadimp. Acumulada<ColInfo tip={"Total vencido acumulado ÷ base acumulada total no fechamento.\nColuna BD: inadimplencia_acumulada_pct"} /><SortIndicator currentSort={sortConfig} columnKey="atual" /></div>
                   </th>
-                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
-                    Tendência
-                    <ColInfo tip={"Compara a média dos últimos 6 meses com a dos últimos 12 meses da inadimplência mensal. MELHORA = U6M < U12M; PIORA = U6M > U12M; ESTÁVEL = diferença ≤ threshold.\nColuna BD: tendencia_mensal"} />
+                  <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('valor')}>
+                    <div className="flex items-center justify-end">Valor Inadimp.<ColInfo tip={"Valor total da inadimplência acumulada em R$.\nColuna BD: inadimplencia_acumulada_valor"} /><SortIndicator currentSort={sortConfig} columnKey="valor" /></div>
                   </th>
-                  <th className="text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px]">
-                    Ranking
-                    <ColInfo tip={"Posição do empreendimento entre os da mesma vertical, ordenado pela inadimplência acumulada U12M ponderada (1 = maior inadimplência).\nColuna BD: ranking_vertical_acumulada"} />
+                  <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('tendencia')}>
+                    <div className="flex items-center justify-end">Tendência<ColInfo tip={"Compara U6M vs U12M da inadimplência mensal.\nColuna BD: tendencia_mensal"} /><SortIndicator currentSort={sortConfig} columnKey="tendencia" /></div>
+                  </th>
+                  <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('ranking')}>
+                    <div className="flex items-center justify-end">Ranking<ColInfo tip={"Posição entre empreendimentos da mesma vertical.\nColuna BD: ranking_vertical_acumulada"} /><SortIndicator currentSort={sortConfig} columnKey="ranking" /></div>
                   </th>
                 </tr>
               </thead>
@@ -549,6 +579,7 @@ export function Dashboard({ data }) {
                     <td className="px-3 py-2 text-[12px] text-slate-600">{row.gestor}</td>
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{formatarPercentual(row.mediaU12m)}</td>
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{formatarPercentual(row.atual)}</td>
+                    <td className="px-3 py-2 text-[12px] text-right text-slate-700">{formatarMoeda(row.valor)}</td>
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{row.tendencia}</td>
                     <td className="px-3 py-2 text-[12px] text-right font-semibold text-slate-700">{row.ranking ?? '-'}</td>
                   </tr>

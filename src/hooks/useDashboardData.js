@@ -424,6 +424,10 @@ export function useDashboardData() {
     const inadimplenciaMediaMensal = hist.length > 0
       ? hist.reduce((s, m) => s + (m.pct_inadimplencia_mes || 0), 0) / hist.length
       : 0
+    const inadimplenciaAbsolutaAcumulada = ultimo.inadimplencia_acumulada ?? null
+    const inadimplenciaAbsolutaMediaMensal = hist.length > 0
+      ? hist.reduce((s, m) => s + (m.inadimplencia_mes || 0), 0) / hist.length
+      : 0
 
     const sumBolHist = hist.reduce((s, m) => s + (m.boletado_mensal || 0), 0)
     const sumRecHist = hist.reduce((s, m) => s + ((m.recebido_em_dia_mes || 0) + (m.recebido_recuperacao || 0)), 0)
@@ -437,6 +441,8 @@ export function useDashboardData() {
       inadimplenciaAcumulada:    inadim,
       inadimplenciaMes:          ultimo.pct_inadimplencia_mes,
       inadimplenciaMediaMensal,
+      inadimplenciaAbsolutaAcumulada,
+      inadimplenciaAbsolutaMediaMensal,
       eficienciaCobranca:        eficiencia,
       eficienciaMediaHistorica,
       deltaVencido:           delta(ultimo.vencimento_acumulado,        penult?.vencimento_acumulado),
@@ -497,13 +503,70 @@ export function useDashboardData() {
       .filter((v) => v != null)
     const inadMesEstr = avg(ultimoMesVals)
 
+    // Para cada ano, usa apenas o último competencia disponível (mesmo critério do gráfico de tipologia)
+    const anoLastComp = {}
+    estrut.forEach((r) => {
+      if (!r.competencia) return
+      const ano = r.competencia.slice(0, 4)
+      if (!anoLastComp[ano] || r.competencia > anoLastComp[ano]) anoLastComp[ano] = r.competencia
+    })
+
+    // Soma por competencia: acumulada (R$) e mensal (R$) — sem financiamento
+    const sumAcumPorComp = {}
+    const sumMesPorComp  = {}
+    estrut.forEach((r) => {
+      if (!r.competencia) return
+      const c = r.competencia
+      sumAcumPorComp[c] = (sumAcumPorComp[c] ?? 0) + (r.inadimplencia_acumulada_valor ?? 0)
+      sumMesPorComp[c]  = (sumMesPorComp[c]  ?? 0) + (r.inadimplencia_mes_valor       ?? 0)
+    })
+
+    // Valores absolutos sem financiamento para o card hero
+    const inadAbsAcumEstr = sumAcumPorComp[ultE.comp] ?? null
+    const inadAbsMensalEstr = avg(Object.values(sumMesPorComp).filter((v) => v != null && v > 0))
+
+    const porAnoEstr = {}
+    estrut.forEach((r) => {
+      if (!r.competencia) return
+      const ano = r.competencia.slice(0, 4)
+      if (r.competencia !== anoLastComp[ano]) return
+      if (!porAnoEstr[ano]) porAnoEstr[ano] = { acum: [], mes: [] }
+      const vAcum = toPct(r.inadimplencia_acumulada_pct)
+      const vMes  = toPct(r.inadimplencia_mes_pct)
+      if (vAcum != null) porAnoEstr[ano].acum.push(vAcum)
+      if (vMes  != null) porAnoEstr[ano].mes.push(vMes)
+    })
+    const porAnoAtualizado = { ...baseMetricas.porAno }
+    Object.entries(porAnoEstr).forEach(([ano, d]) => {
+      if (porAnoAtualizado[ano]) {
+        const lastComp = anoLastComp[ano]
+        // Abs acumulada: soma de todos empreendimentos no último competencia do ano
+        const acumAbsAno = sumAcumPorComp[lastComp] ?? null
+        // Abs mensal: média das somas mensais dentro do ano
+        const mesCompVals = Object.entries(sumMesPorComp)
+          .filter(([c]) => c.slice(0, 4) === ano)
+          .map(([, v]) => v)
+        const mesAbsAno = avg(mesCompVals.filter((v) => v != null && v > 0))
+        porAnoAtualizado[ano] = {
+          ...porAnoAtualizado[ano],
+          mediaInadimpl:          avg(d.acum),
+          mediaInadimplMensal:    avg(d.mes),
+          mediaInadimplAbs:       acumAbsAno,
+          mediaInadimplMensalAbs: mesAbsAno,
+        }
+      }
+    })
+
     return {
       ...baseMetricas,
-      inadimplenciaAcumulada: ultE.val ?? baseMetricas.inadimplenciaAcumulada,
-      inadimplenciaMes: inadMesEstr ?? baseMetricas.inadimplenciaMes,
-      inadimplenciaMediaMensal: mediaMensalEstr ?? baseMetricas.inadimplenciaMediaMensal,
-      deltaInadimplencia: deltaPct(ultE.val, penE?.val),
-      yoyInadimplencia: deltaPct(ultE.val, refYoYEstr?.val),
+      inadimplenciaAcumulada:           ultE.val ?? baseMetricas.inadimplenciaAcumulada,
+      inadimplenciaMes:                 inadMesEstr ?? baseMetricas.inadimplenciaMes,
+      inadimplenciaMediaMensal:         mediaMensalEstr ?? baseMetricas.inadimplenciaMediaMensal,
+      inadimplenciaAbsolutaAcumulada:   inadAbsAcumEstr ?? baseMetricas.inadimplenciaAbsolutaAcumulada,
+      inadimplenciaAbsolutaMediaMensal: inadAbsMensalEstr ?? baseMetricas.inadimplenciaAbsolutaMediaMensal,
+      deltaInadimplencia:               deltaPct(ultE.val, penE?.val),
+      yoyInadimplencia:                 deltaPct(ultE.val, refYoYEstr?.val),
+      porAno: porAnoAtualizado,
     }
   }, [dadosPorMes, dadosEstruturais])
 

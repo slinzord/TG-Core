@@ -8,6 +8,11 @@ import { FilterBar } from './FilterBar'
 import { RankingCards } from './RankingCards'
 import { LoadingSpinner, ErrorMessage } from './LoadingSpinner'
 import { formatarData } from '../utils/dataUtils'
+import { DashboardBackup } from './DashboardBackup'
+import { DashboardV2 } from './DashboardV2'
+import { DashboardV4 } from './DashboardV4'
+import { DashboardV5 } from './DashboardV5'
+import { VisaoGeral } from './VisaoGeral'
 
 // ── Configurações de Tier e Tendência (mesmas do RankingCards) ────────────────
 const TIER_OPTS = [
@@ -196,8 +201,20 @@ export function AppShell({ tela, onNavChange, data }) {
           <ErrorMessage message={error} />
         ) : tela === 'dashboard' ? (
           <Dashboard data={data} />
-        ) : (
+        ) : tela === 'ranking' ? (
           <RankingScreen data={data} />
+        ) : tela === 'dashboard_backup' ? (
+          <DashboardBackup data={data} />
+        ) : tela === 'dashboard_v2' ? (
+          <DashboardV2 data={data} />
+        ) : tela === 'dashboard_v4' ? (
+          <DashboardV4 data={data} />
+        ) : tela === 'dashboard_v5' ? (
+          <DashboardV5 data={data} />
+        ) : tela === 'visao_geral' ? (
+          <VisaoGeral data={data} />
+        ) : (
+          <Dashboard data={data} />
         )}
       </main>
     </div>

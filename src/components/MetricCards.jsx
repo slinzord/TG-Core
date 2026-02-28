@@ -57,7 +57,7 @@ function fmtR(v, abrev = false) {
   }).format(v)
 }
 
-function LinhaAno({ ano, media, total, modo, projetado, tipo }) {
+function LinhaAno({ ano, media, total, modo, projetado, tipo, valorAbs }) {
   const showTotal = modo === 'soma' && tipo === 'moeda'
   const valor = showTotal ? total : media
   if (valor == null) return null
@@ -73,6 +73,9 @@ function LinhaAno({ ano, media, total, modo, projetado, tipo }) {
       >
         {tipo === 'pct' ? formatarPercentual(valor) : fmtR(valor, true)}
         {!showTotal && <span className="text-slate-400 font-normal ml-0.5">/mês</span>}
+        {tipo === 'pct' && valorAbs != null && (
+          <span className="text-slate-400 font-normal ml-1">/ {fmtR(valorAbs, true)}</span>
+        )}
       </span>
     </div>
   )
@@ -169,17 +172,21 @@ export function MetricCards({ metricas }) {
     {
       titulo:            'Inadimplência Acumulada',
       valorHero:         formatarPercentual(metricas.inadimplenciaAcumulada),
+      valorHeroAbs:      metricas.inadimplenciaAbsolutaAcumulada,
       deltaMoM:          metricas.deltaInadimplencia,
       deltaYoY:          metricas.yoyInadimplencia,
       deltaInvertida:    true,
       tooltipHero:       'Inadimplência Acumulada',
       valorSecundario:   formatarPercentual(metricas.inadimplenciaMediaMensal),
+      valorSecundarioAbs: metricas.inadimplenciaAbsolutaMediaMensal,
       labelSecundario:   'MÉDIA MENSAL HISTÓRICA',
       tooltipSecundario: 'Média mensal histórica de todo o período',
       cor:               inadimCor,
       bordaCor:          inadimCor,
       anosCampo:         'mediaInadimpl',
       anosCampoAlt:      'mediaInadimplMensal',
+      anosCampoAbs:      'mediaInadimplAbs',
+      anosCampoAltAbs:   'mediaInadimplMensalAbs',
       labelAno:          'Inadim. acumulada por ano',
       labelAnoAlt:       'Inadim. mensal por ano',
       tipoAno:           'pct',
@@ -229,10 +236,13 @@ export function MetricCards({ metricas }) {
 
           {/* Área de valores */}
           <div className="flex-1 min-h-[116px]">
-            <div className="flex items-center gap-1.5 mb-1.5">
+            <div className="flex items-baseline gap-1.5 mb-1.5 flex-wrap">
               <span className="text-[28px] font-extrabold leading-none tracking-[-1px]" style={{ color: card.cor }}>
                 {card.valorHero}
               </span>
+              {card.valorHeroAbs != null && (
+                <span className="text-slate-400 text-[13px] font-semibold leading-none">/ {fmtR(card.valorHeroAbs, true)}</span>
+              )}
               {card.tooltipHero && <TooltipIcon text={card.tooltipHero} cor={card.cor} />}
             </div>
             <div className="flex items-center gap-1.5 mb-2 min-h-[20px]">
@@ -247,10 +257,13 @@ export function MetricCards({ metricas }) {
                     {card.labelSecundario}
                   </span>
                 )}
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-baseline gap-1.5 flex-wrap">
                   <span className="text-base font-bold opacity-60" style={{ color: card.cor }}>
                     {card.valorSecundario}
                   </span>
+                  {card.valorSecundarioAbs != null && (
+                    <span className="text-slate-400 text-[11px] font-normal">/ {fmtR(card.valorSecundarioAbs, true)}</span>
+                  )}
                   {card.tooltipSecundario && <TooltipIcon text={card.tooltipSecundario} cor={card.cor} />}
                 </div>
               </div>
@@ -264,6 +277,9 @@ export function MetricCards({ metricas }) {
             const campoAtivo = isInadimpl
               ? (modoInadimpl === 'acum' ? card.anosCampo : card.anosCampoAlt)
               : card.anosCampo
+            const campoAtivoAbs = isInadimpl
+              ? (modoInadimpl === 'acum' ? card.anosCampoAbs : card.anosCampoAltAbs)
+              : null
             const labelAtivo = isInadimpl
               ? (modoInadimpl === 'acum' ? card.labelAno : card.labelAnoAlt)
               : (card.tipoAno === 'moeda' && modoCards === 'soma' ? card.labelAnoSoma : card.labelAno)
@@ -294,6 +310,7 @@ export function MetricCards({ metricas }) {
                     modo={modoCards}
                     projetado={d.projetado}
                     tipo={card.tipoAno}
+                    valorAbs={campoAtivoAbs ? d[campoAtivoAbs] : null}
                   />
                 ))}
               </div>
