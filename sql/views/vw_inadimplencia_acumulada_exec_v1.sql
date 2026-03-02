@@ -338,7 +338,52 @@ tendencias AS (
     AVG(v.inadimplencia_mes_pct) OVER (
       PARTITION BY v.cluster ORDER BY v.competencia
       RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
-    ) AS media_u6m_cluster
+    ) AS media_u6m_cluster,
+
+    -- ── Maturidade: meses com dados ate a competencia atual ───────────────────
+    COUNT(*) OVER (
+      PARTITION BY v.project_id
+      ORDER BY v.competencia
+      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+    ) AS meses_ate_agora,
+
+    -- ── Somas U12M brutas (numerador/denominador) para benchmark ponderado ────
+    SUM(v.inadimplencia_mes_valor) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+    ) AS soma_inadimpl_mes_u12m,
+    SUM(v.vencimento_mes_base) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+    ) AS soma_venc_mes_u12m,
+    SUM(v.inadimplencia_acumulada_valor) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+    ) AS soma_inadimpl_acum_u12m,
+    SUM(v.vencimento_acumulado_base) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 11 MONTHS PRECEDING AND CURRENT ROW
+    ) AS soma_venc_acum_u12m,
+
+    -- ── Somas U6M brutas para conferencia da media_u6m_mensal_pct_pond ─────────
+    SUM(v.inadimplencia_mes_valor) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+    ) AS soma_inadimpl_mes_u6m,
+    SUM(v.vencimento_mes_base) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+    ) AS soma_venc_mes_u6m,
+
+    -- ── Somas U6M brutas para conferencia da media_u6m_acumulada_pct_pond ──────
+    SUM(v.inadimplencia_acumulada_valor) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+    ) AS soma_inadimpl_acum_u6m,
+    SUM(v.vencimento_acumulado_base) OVER (
+      PARTITION BY v.project_id ORDER BY v.competencia
+      RANGE BETWEEN INTERVAL 5 MONTHS PRECEDING AND CURRENT ROW
+    ) AS soma_venc_acum_u6m
   FROM variacoes v
 ),
 
@@ -348,9 +393,16 @@ benchmark_vertical AS (
   SELECT
     vertical,
     competencia,
-    AVG(media_u12m_mensal_pct_pond)       AS media_benchmark_mensal,
+    -- Media ponderada pelo volume (SUM/SUM) em vez de AVG dos percentuais
+    try_divide(
+      SUM(soma_inadimpl_mes_u12m),
+      SUM(soma_venc_mes_u12m)
+    )                                     AS media_benchmark_mensal,
     STDDEV(media_u12m_mensal_pct_pond)    AS std_benchmark_mensal,
-    AVG(media_u12m_acumulada_pct_pond)    AS media_benchmark_acumulada,
+    try_divide(
+      SUM(soma_inadimpl_acum_u12m),
+      SUM(soma_venc_acum_u12m)
+    )                                     AS media_benchmark_acumulada,
     STDDEV(media_u12m_acumulada_pct_pond) AS std_benchmark_acumulada
   FROM tendencias
   GROUP BY vertical, competencia
@@ -362,9 +414,15 @@ benchmark_gestor AS (
   SELECT
     gestor,
     competencia,
-    AVG(media_u12m_mensal_pct_pond)       AS media_benchmark_mensal,
+    try_divide(
+      SUM(soma_inadimpl_mes_u12m),
+      SUM(soma_venc_mes_u12m)
+    )                                     AS media_benchmark_mensal,
     STDDEV(media_u12m_mensal_pct_pond)    AS std_benchmark_mensal,
-    AVG(media_u12m_acumulada_pct_pond)    AS media_benchmark_acumulada,
+    try_divide(
+      SUM(soma_inadimpl_acum_u12m),
+      SUM(soma_venc_acum_u12m)
+    )                                     AS media_benchmark_acumulada,
     STDDEV(media_u12m_acumulada_pct_pond) AS std_benchmark_acumulada
   FROM tendencias
   GROUP BY gestor, competencia
@@ -374,14 +432,15 @@ ranking_pre AS (
   SELECT
     t.*,
 
-    -- ── Rankings e z-scores pela mensal ──────────────────────────────────────
+    -- ── Rankings pela mensal (1 = menor inadimplencia = melhor) ─────────────
+    -- Metrica: inadimplencia_mes_pct (snapshot), alinhada com o criterio do tier
     RANK() OVER (
       PARTITION BY t.vertical, t.competencia
-      ORDER BY t.media_u12m_mensal_pct_pond ASC
+      ORDER BY t.inadimplencia_mes_pct ASC
     ) AS ranking_vertical_mensal,
     RANK() OVER (
       PARTITION BY t.gestor, t.competencia
-      ORDER BY t.media_u12m_mensal_pct_pond ASC
+      ORDER BY t.inadimplencia_mes_pct ASC
     ) AS ranking_gestor_mensal,
 
     try_divide(
@@ -399,14 +458,15 @@ ranking_pre AS (
       ELSE 'ESTÁVEL'
     END AS tendencia_mensal,
 
-    -- ── Rankings e z-scores pela acumulada ───────────────────────────────────
+    -- ── Rankings pela acumulada (1 = menor inadimplencia = melhor) ──────────
+    -- Metrica: inadimplencia_acumulada_pct (snapshot), alinhada com o criterio do tier
     RANK() OVER (
       PARTITION BY t.vertical, t.competencia
-      ORDER BY t.media_u12m_acumulada_pct_pond ASC
+      ORDER BY t.inadimplencia_acumulada_pct ASC
     ) AS ranking_vertical_acumulada,
     RANK() OVER (
       PARTITION BY t.gestor, t.competencia
-      ORDER BY t.media_u12m_acumulada_pct_pond ASC
+      ORDER BY t.inadimplencia_acumulada_pct ASC
     ) AS ranking_gestor_acumulada,
 
     try_divide(
@@ -422,7 +482,27 @@ ranking_pre AS (
       WHEN t.media_u6m_acumulada_pct_pond < t.media_u12m_acumulada_pct_pond * 0.95 THEN 'MELHORA'
       WHEN t.media_u6m_acumulada_pct_pond > t.media_u12m_acumulada_pct_pond * 1.05 THEN 'PIORA'
       ELSE 'ESTÁVEL'
-    END AS tendencia_acumulada
+    END AS tendencia_acumulada,
+
+    -- ── Taxas agregadas por vertical e gestor (base para tiers de dimensao) ──
+    -- Calculadas como inadimplencia ponderada (valor / base) na competencia
+    try_divide(
+      SUM(t.inadimplencia_mes_valor)      OVER (PARTITION BY t.vertical, t.competencia),
+      SUM(t.vencimento_mes_base)          OVER (PARTITION BY t.vertical, t.competencia)
+    ) AS pct_mes_vertical,
+    try_divide(
+      SUM(t.inadimplencia_acumulada_valor) OVER (PARTITION BY t.vertical, t.competencia),
+      SUM(t.vencimento_acumulado_base)     OVER (PARTITION BY t.vertical, t.competencia)
+    ) AS pct_acum_vertical,
+    try_divide(
+      SUM(t.inadimplencia_mes_valor)      OVER (PARTITION BY t.gestor, t.competencia),
+      SUM(t.vencimento_mes_base)          OVER (PARTITION BY t.gestor, t.competencia)
+    ) AS pct_mes_gestor,
+    try_divide(
+      SUM(t.inadimplencia_acumulada_valor) OVER (PARTITION BY t.gestor, t.competencia),
+      SUM(t.vencimento_acumulado_base)     OVER (PARTITION BY t.gestor, t.competencia)
+    ) AS pct_acum_gestor
+
   FROM tendencias t
   LEFT JOIN benchmark_vertical bv
     ON t.vertical    = bv.vertical
@@ -436,37 +516,115 @@ rankings AS (
   SELECT
     r.*,
 
-    -- ── Tiers pela mensal ─────────────────────────────────────────────────────
-    -- tier_vertical_mensal: z-score do empreendimento vs peers da sua vertical
+    -- ══════════════════════════════════════════════════════════════════════════
+    -- TIERS — thresholds absolutos por tipologia
+    -- Incorporação : mensal ≤15% T1/≤20% T2/>20% T3 | acum. ≤3% T1/≤4,5% T2/>4,5% T3
+    -- Lot./Cond.   : mensal ≤20% T1/≤25% T2/>25% T3 | acum. ≤5% T1/≤7,5% T2/>7,5% T3
+    -- meses_ate_agora < 6 → NULL (sem dados suficientes para classificar)
+    -- ══════════════════════════════════════════════════════════════════════════
+
+    -- ── 1. Tier empreendimento — mensal ───────────────────────────────────────
     CASE
-      WHEN z_u12m_mensal_vertical <= -1 THEN 'TIER 1 - Performance Superior'
-      WHEN z_u12m_mensal_vertical >=  1 THEN 'TIER 3 - Performance Crítica'
-      WHEN z_u12m_mensal_vertical IS NULL THEN NULL
-      ELSE 'TIER 2 - Dentro do Padrão'
+      WHEN r.meses_ate_agora < 6 THEN NULL
+      WHEN r.vertical = 'Incorporação' THEN
+        CASE
+          WHEN r.inadimplencia_mes_pct > 0.20 THEN 'TIER 3 - Crítico'
+          WHEN r.inadimplencia_mes_pct > 0.15 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+      ELSE
+        CASE
+          WHEN r.inadimplencia_mes_pct > 0.25 THEN 'TIER 3 - Crítico'
+          WHEN r.inadimplencia_mes_pct > 0.20 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+    END AS tier_empreendimento_mensal,
+
+    -- ── 2. Tier empreendimento — acumulada ────────────────────────────────────
+    CASE
+      WHEN r.meses_ate_agora < 6 THEN NULL
+      WHEN r.vertical = 'Incorporação' THEN
+        CASE
+          WHEN r.inadimplencia_acumulada_pct > 0.045 THEN 'TIER 3 - Crítico'
+          WHEN r.inadimplencia_acumulada_pct > 0.030 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+      ELSE
+        CASE
+          WHEN r.inadimplencia_acumulada_pct > 0.075 THEN 'TIER 3 - Crítico'
+          WHEN r.inadimplencia_acumulada_pct > 0.050 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+    END AS tier_empreendimento_acumulada,
+
+    -- ── 3. Tier vertical — mensal (taxa ponderada da vertical na competencia) ─
+    CASE
+      WHEN r.meses_ate_agora < 6 THEN NULL
+      WHEN r.vertical = 'Incorporação' THEN
+        CASE
+          WHEN r.pct_mes_vertical > 0.20 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_vertical > 0.15 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+      ELSE
+        CASE
+          WHEN r.pct_mes_vertical > 0.25 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_vertical > 0.20 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
     END AS tier_vertical_mensal,
-    -- tier_gestor_mensal: z-score do empreendimento vs peers do mesmo gestor
+
+    -- ── 4. Tier vertical — acumulada ──────────────────────────────────────────
     CASE
-      WHEN z_u12m_mensal_gestor <= -1 THEN 'TIER 1 - Performance Superior'
-      WHEN z_u12m_mensal_gestor >=  1 THEN 'TIER 3 - Performance Crítica'
-      WHEN z_u12m_mensal_gestor IS NULL THEN NULL
-      ELSE 'TIER 2 - Dentro do Padrão'
+      WHEN r.meses_ate_agora < 6 THEN NULL
+      WHEN r.vertical = 'Incorporação' THEN
+        CASE
+          WHEN r.pct_acum_vertical > 0.045 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_acum_vertical > 0.030 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+      ELSE
+        CASE
+          WHEN r.pct_acum_vertical > 0.075 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_acum_vertical > 0.050 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+    END AS tier_vertical_acumulada,
+
+    -- ── 5. Tier gestor — mensal (taxa ponderada do gestor na competencia) ─────
+    CASE
+      WHEN r.meses_ate_agora < 6 THEN NULL
+      WHEN r.vertical = 'Incorporação' THEN
+        CASE
+          WHEN r.pct_mes_gestor > 0.20 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_gestor > 0.15 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+      ELSE
+        CASE
+          WHEN r.pct_mes_gestor > 0.25 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_gestor > 0.20 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
     END AS tier_gestor_mensal,
 
-    -- ── Tiers pela acumulada ──────────────────────────────────────────────────
-    -- tier_vertical_acumulada: z-score do empreendimento vs peers da sua vertical
+    -- ── 6. Tier gestor — acumulada ────────────────────────────────────────────
     CASE
-      WHEN z_u12m_acumulada_vertical <= -1 THEN 'TIER 1 - Performance Superior'
-      WHEN z_u12m_acumulada_vertical >=  1 THEN 'TIER 3 - Performance Crítica'
-      WHEN z_u12m_acumulada_vertical IS NULL THEN NULL
-      ELSE 'TIER 2 - Dentro do Padrão'
-    END AS tier_vertical_acumulada,
-    -- tier_gestor_acumulada: z-score do empreendimento vs peers do mesmo gestor
-    CASE
-      WHEN z_u12m_acumulada_gestor <= -1 THEN 'TIER 1 - Performance Superior'
-      WHEN z_u12m_acumulada_gestor >=  1 THEN 'TIER 3 - Performance Crítica'
-      WHEN z_u12m_acumulada_gestor IS NULL THEN NULL
-      ELSE 'TIER 2 - Dentro do Padrão'
+      WHEN r.meses_ate_agora < 6 THEN NULL
+      WHEN r.vertical = 'Incorporação' THEN
+        CASE
+          WHEN r.pct_acum_gestor > 0.045 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_acum_gestor > 0.030 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+      ELSE
+        CASE
+          WHEN r.pct_acum_gestor > 0.075 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_acum_gestor > 0.050 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
     END AS tier_gestor_acumulada
+
   FROM ranking_pre r
 )
 
@@ -548,22 +706,39 @@ SELECT
   ) AS participacao_acumulada_total,      -- fatia no estoque acumulado total (%)
 
   -- ── Rankings (1 = menor inadimplencia = melhor) ───────────────────────────────
-  r.ranking_vertical_mensal,              -- posicao na vertical pelo U12M mensal
-  r.ranking_gestor_mensal,                -- posicao no gestor pelo U12M mensal
-  r.ranking_vertical_acumulada,           -- posicao na vertical pelo U12M acumulada
-  r.ranking_gestor_acumulada,             -- posicao no gestor pelo U12M acumulada
+  -- Metrica: snapshot (inadimplencia_*_pct), alinhada com o criterio do tier
+  r.ranking_vertical_mensal,              -- posicao na vertical pela taxa mensal snapshot
+  r.ranking_gestor_mensal,                -- posicao no gestor pela taxa mensal snapshot
+  r.ranking_vertical_acumulada,           -- posicao na vertical pela taxa acumulada snapshot
+  r.ranking_gestor_acumulada,             -- posicao no gestor pela taxa acumulada snapshot
 
-  -- ── Z-scores (negativo = melhor que o benchmark) ──────────────────────────────
-  r.z_u12m_mensal_vertical,              -- desvios vs media da vertical (mensal)
-  r.z_u12m_mensal_gestor,                -- desvios vs media do gestor (mensal)
-  r.z_u12m_acumulada_vertical,           -- desvios vs media da vertical (acumulada)
-  r.z_u12m_acumulada_gestor,             -- desvios vs media do gestor (acumulada)
+  -- ── Tiers — thresholds absolutos por tipologia ────────────────────────────────
+  -- Incorporação : mensal ≤15% T1/≤20% T2/>20% T3 | acum. ≤3% T1/≤4,5% T2/>4,5% T3
+  -- Lot./Cond.   : mensal ≤20% T1/≤25% T2/>25% T3 | acum. ≤5% T1/≤7,5% T2/>7,5% T3
+  -- NULL quando meses_ate_agora < 6 (dados insuficientes)
+  r.tier_empreendimento_mensal,           -- tier do empreendimento pela taxa mensal
+  r.tier_empreendimento_acumulada,        -- tier do empreendimento pela taxa acumulada
+  r.tier_vertical_mensal,                 -- tier da vertical (taxa ponderada mensal)
+  r.tier_vertical_acumulada,              -- tier da vertical (taxa ponderada acumulada)
+  r.tier_gestor_mensal,                   -- tier do gestor (taxa ponderada mensal)
+  r.tier_gestor_acumulada,                -- tier do gestor (taxa ponderada acumulada)
 
-  -- ── Tiers (TIER 1 = superior, TIER 2 = padrao, TIER 3 = critico) ─────────────
-  r.tier_vertical_mensal,                -- classificacao vs peers da vertical (mensal)
-  r.tier_gestor_mensal,                  -- classificacao vs peers do gestor (mensal)
-  r.tier_vertical_acumulada,             -- classificacao vs peers da vertical (acumulada)
-  r.tier_gestor_acumulada                -- classificacao vs peers do gestor (acumulada)
+  -- ── Maturidade ────────────────────────────────────────────────────────────────
+  r.meses_ate_agora,                     -- meses com dados ate a competencia (guard < 6 → tier NULL)
+
+  -- ── Memoria de calculo: numerador / denominador brutos (para auditoria) ───────
+  -- Mensal U6M:   soma_inadimpl_mes_u6m  / soma_venc_mes_u6m  = media_u6m_mensal_pct_pond
+  -- Mensal U12M:  soma_inadimpl_mes_u12m / soma_venc_mes_u12m = media_u12m_mensal_pct_pond
+  -- Acum U6M:     soma_inadimpl_acum_u6m / soma_venc_acum_u6m = media_u6m_acumulada_pct_pond
+  -- Acum U12M:    soma_inadimpl_acum_u12m/ soma_venc_acum_u12m= media_u12m_acumulada_pct_pond
+  r.soma_inadimpl_mes_u6m,
+  r.soma_venc_mes_u6m,
+  r.soma_inadimpl_mes_u12m,
+  r.soma_venc_mes_u12m,
+  r.soma_inadimpl_acum_u6m,
+  r.soma_venc_acum_u6m,
+  r.soma_inadimpl_acum_u12m,
+  r.soma_venc_acum_u12m
 
 FROM rankings r
 ORDER BY

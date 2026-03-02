@@ -1,12 +1,12 @@
 
 # Correções imediatas
-arrumar cards 2027+ 
+arrumar cards 2027+ ok
 
 
-fazer a table da nova inadimplencia e testar
+fazer a table da nova inadimplencia e testar ok
 
 como vai sumir a inadimplencia, criar um indicador de valor em aberto que nao aparece na inadimplencia e nem no vencido. inadimplencia com fiunanciamento - inadimplencia sem
-adicionar o cagr so da carteira futura lado a lado comr ecebimento acumulado
+adicionar o cagr so da carteira futura lado a lado comr ecebimento acumulado e corrigir
 
 
 # 💡 Ideias Soltas

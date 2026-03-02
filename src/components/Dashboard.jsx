@@ -67,6 +67,14 @@ function formatarMoeda(valor) {
   }).format(valor)
 }
 
+function fmtAbrev(v) {
+  if (!v) return ''
+  if (v >= 1_000_000_000) return `R$ ${(v / 1_000_000_000).toFixed(1)}B`
+  if (v >= 1_000_000) return `R$ ${(v / 1_000_000).toFixed(1)}M`
+  if (v >= 1_000) return `R$ ${(v / 1_000).toFixed(0)}K`
+  return `R$ ${v.toFixed(0)}`
+}
+
 function asPct(v) {
   if (v == null || Number.isNaN(v)) return 0
   return Math.abs(v) <= 1.5 ? v * 100 : v
@@ -78,6 +86,24 @@ function tipologiaOf(r) {
 
 function media(values) {
   return values.length ? values.reduce((s, v) => s + v, 0) / values.length : 0
+}
+
+// Tier por thresholds absolutos — dois critérios independentes, pior prevalece.
+// [t1_max, t2_max]: valor <= t1_max → T1 | <= t2_max → T2 | > t2_max → T3
+const TIER_LIMITES = {
+  incorporacao: { mes: [15, 20], acum: [3, 4.5] },
+  default:      { mes: [20, 25], acum: [5, 7.5] },
+}
+function _scoreDim(v, [t1, t2]) {
+  return v <= t1 ? 'T1' : v <= t2 ? 'T2' : 'T3'
+}
+function calcTier(r) {
+  const vert = normalizeText(tipologiaOf(r))
+  const lim  = vert.includes('incorporacao') ? TIER_LIMITES.incorporacao : TIER_LIMITES.default
+  const tAcum = _scoreDim(asPct(r.inadimplencia_acumulada_pct), lim.acum)
+  const tMes  = _scoreDim(asPct(r.inadimplencia_mes_pct),      lim.mes)
+  // pior dos dois critérios prevalece
+  return tAcum > tMes ? tAcum : tMes
 }
 
 function TipologiaBarShape(props) {
@@ -121,6 +147,17 @@ function GestorBarShape(props) {
   const marker = payload?.media || 0
   const ratio = value > 0 ? Math.min(1, marker / value) : 0
   const markerX = x + width * ratio
+
+  // Tier pill no centro da barra
+  const TIER_COLOR = { T1: '#10b981', T2: '#f59e0b', T3: '#ef4444' }
+  const tierStr   = payload?.tier
+  const tierColor = TIER_COLOR[tierStr]
+  const cy        = y + height / 2
+  const pillW     = 22
+  const pillH     = 12
+  const pillCx    = x + width / 2
+  const showPill  = width > 45 && tierStr && tierColor
+
   return (
     <g>
       <rect
@@ -146,6 +183,31 @@ function GestorBarShape(props) {
           strokeOpacity={0.95}
         />
       )}
+      {showPill && (
+        <g>
+          <rect
+            x={pillCx - pillW / 2}
+            y={cy - pillH / 2}
+            width={pillW}
+            height={pillH}
+            rx={4}
+            fill={tierColor}
+            fillOpacity={0.9}
+            stroke="rgba(255,255,255,0.3)"
+            strokeWidth={1}
+          />
+          <text
+            x={pillCx}
+            y={cy + 3.5}
+            textAnchor="middle"
+            fontSize={8}
+            fontWeight="700"
+            fill="#fff"
+          >
+            {tierStr}
+          </text>
+        </g>
+      )}
     </g>
   )
 }
@@ -161,8 +223,68 @@ function SortIndicator({ currentSort, columnKey }) {
   )
 }
 
+function TierExplanation() {
+  const rows = [
+    { tier: 'T1 · Bom',     dot: 'bg-emerald-400', txt: 'text-emerald-700',
+      incorp: 'acum. ≤ 3% e mensal ≤ 15%', demais: 'acum. ≤ 5% e mensal ≤ 20%' },
+    { tier: 'T2 · Atenção', dot: 'bg-amber-400',   txt: 'text-amber-700',
+      incorp: 'acum. ≤ 4,5% e mensal ≤ 20%', demais: 'acum. ≤ 7,5% e mensal ≤ 25%' },
+    { tier: 'T3 · Crítico', dot: 'bg-red-400',     txt: 'text-red-600',
+      incorp: 'acum. > 4,5% ou mensal > 20%', demais: 'acum. > 7,5% ou mensal > 25%' },
+  ]
+  return (
+    <div className="mt-3 pt-2.5 border-t border-slate-100">
+      <div className="grid grid-cols-[auto_1fr_1fr] gap-x-4 gap-y-1 items-center">
+        <div />
+        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-[0.5px]">Incorporação</span>
+        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-[0.5px]">Loteamento · Condomínio</span>
+        {rows.map(({ tier, dot, txt, incorp, demais }) => (
+          <>
+            <div key={tier} className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className={`w-2 h-2 rounded-full ${dot} shrink-0`} />
+              <span className={`text-[10px] font-semibold ${txt}`}>{tier}</span>
+            </div>
+            <span className="text-[9.5px] text-slate-500">{incorp}</span>
+            <span className="text-[9.5px] text-slate-500">{demais}</span>
+          </>
+        ))}
+      </div>
+      <p className="text-[9px] text-slate-400 mt-1.5">
+        Pior dos dois critérios prevalece · Tier do gestor = pior resultado entre seus empreendimentos
+      </p>
+    </div>
+  )
+}
+
+function TierBadge({ tier }) {
+  if (!tier) return <span className="text-slate-300 text-[11px]">–</span>
+  const cfg = {
+    T1: { cls: 'bg-emerald-100 text-emerald-700 border-emerald-200', label: 'T1 · Bom' },
+    T2: { cls: 'bg-amber-100   text-amber-700   border-amber-200',   label: 'T2 · Atenção' },
+    T3: { cls: 'bg-red-100     text-red-700     border-red-200',     label: 'T3 · Crítico' },
+  }
+  const { cls, label } = cfg[tier] ?? cfg.T3
+  return (
+    <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border ${cls}`}>
+      {label}
+    </span>
+  )
+}
+
 export function Dashboard({ data }) {
   const { dadosBrutos, dadosEstruturaisBrutos, metricas, handlers, filtros } = data
+
+  // Deduplica por (empreendimento, competencia) mantendo snapshot_date mais recente.
+  // A tabela física pode ter múltiplos snapshots por mês; sem isso u12 e médias ficam inflados.
+  const dadosEstruturais = useMemo(() => {
+    const snap = {}
+    ;(dadosEstruturaisBrutos || []).forEach((r) => {
+      if (!r.nome_empreendimento || !r.competencia) return
+      const key = `${r.nome_empreendimento}||${r.competencia}`
+      if (!snap[key] || (r.snapshot_date ?? '') > (snap[key].snapshot_date ?? '')) snap[key] = r
+    })
+    return Object.values(snap)
+  }, [dadosEstruturaisBrutos])
 
   useEffect(() => {
     handlers.limparFiltros()
@@ -201,7 +323,7 @@ export function Dashboard({ data }) {
   }, [filtros.tipologias, filtros.empreendimentos, localGestorSel, handlers])
 
   const estruturalBase = useMemo(() => {
-    return (dadosEstruturaisBrutos || []).filter((r) => {
+    return dadosEstruturais.filter((r) => {
       if (!r.competencia) return false
       if (filtros.tipologias.length && !filtros.tipologias.includes(tipologiaOf(r))) return false
       if (filtros.gestores.length && !filtros.gestores.includes(r.gestor)) return false
@@ -209,28 +331,28 @@ export function Dashboard({ data }) {
       if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
       return true
     })
-  }, [dadosEstruturaisBrutos, filtros.tipologias, filtros.gestores, filtros.clusters, filtros.empreendimentos])
+  }, [dadosEstruturais, filtros.tipologias, filtros.gestores, filtros.clusters, filtros.empreendimentos])
 
   // tipologiaRows NÃO filtra por gestor: o gráfico de tipologias sempre mostra todas as barras.
   // O realce visual é feito via gestorTipologias (dimming), não ocultando as demais.
   const tipologiaRows = useMemo(() => {
-    return (dadosEstruturaisBrutos || []).filter((r) => {
+    return dadosEstruturais.filter((r) => {
       if (!r.competencia) return false
       if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
       if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
       return true
     })
-  }, [dadosEstruturaisBrutos, filtros.clusters, filtros.empreendimentos])
+  }, [dadosEstruturais, filtros.clusters, filtros.empreendimentos])
 
   const gestorRows = useMemo(() => {
-    return (dadosEstruturaisBrutos || []).filter((r) => {
+    return dadosEstruturais.filter((r) => {
       if (!r.competencia) return false
       if (filtros.tipologias.length && !filtros.tipologias.includes(tipologiaOf(r))) return false
       if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
       if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
       return true
     })
-  }, [dadosEstruturaisBrutos, filtros.tipologias, filtros.clusters, filtros.empreendimentos])
+  }, [dadosEstruturais, filtros.tipologias, filtros.clusters, filtros.empreendimentos])
 
   const snapshotTipologiaBase = useMemo(() => {
     if (!tipologiaRows.length) return []
@@ -254,71 +376,122 @@ export function Dashboard({ data }) {
     return tips
   }, [localGestorSel, estruturalBase])
 
-  const mediaTipologia = useMemo(() => {
-    const seed = { Todos: [], 'Incorporação': [], Condomínio: [], Loteamento: [] }
-    tipologiaRows.forEach((r) => {
-      const v = asPct(r.inadimplencia_acumulada_pct ?? r.inadimplencia_mes_pct)
-      const t = normalizeText(tipologiaOf(r))
-      seed.Todos.push(v)
-      if (t.includes('incorporacao')) seed['Incorporação'].push(v)
-      if (t.includes('condominio')) seed['Condomínio'].push(v)
-      if (t.includes('loteamento')) seed.Loteamento.push(v)
+  // Utilitário SUM/SUM: % ponderada para um grupo de linhas
+  const pctPondGrupo = (rows) => {
+    let inadAcum = 0, venc = 0
+    rows.forEach((r) => {
+      inadAcum += r.inadimplencia_acumulada_valor ?? 0
+      venc     += r.vencimento_acumulado_base     ?? 0
     })
-    return {
-      Todos: media(seed.Todos),
-      'Incorporação': media(seed['Incorporação']),
-      Condomínio: media(seed['Condomínio']),
-      Loteamento: media(seed.Loteamento),
-    }
+    return venc > 0 ? (inadAcum / venc) * 100 : null
+  }
+
+  // mediaTipologia: % ponderada histórica = SUM/SUM por competencia, depois média dos meses
+  const mediaTipologia = useMemo(() => {
+    const GRUPOS = ['Todos', 'Incorporação', 'Condomínio', 'Loteamento']
+    const byCompGrupo = {}
+    tipologiaRows.forEach((r) => {
+      const c = r.competencia
+      const t = normalizeText(tipologiaOf(r))
+      const grupos = ['Todos']
+      if (t.includes('incorporacao')) grupos.push('Incorporação')
+      if (t.includes('condominio'))   grupos.push('Condomínio')
+      if (t.includes('loteamento'))   grupos.push('Loteamento')
+      grupos.forEach((g) => {
+        const k = `${g}||${c}`
+        if (!byCompGrupo[k]) byCompGrupo[k] = { inadAcum: 0, venc: 0 }
+        byCompGrupo[k].inadAcum += r.inadimplencia_acumulada_valor ?? 0
+        byCompGrupo[k].venc     += r.vencimento_acumulado_base     ?? 0
+      })
+    })
+    const result = {}
+    GRUPOS.forEach((g) => {
+      const vals = Object.entries(byCompGrupo)
+        .filter(([k]) => k.startsWith(`${g}||`))
+        .map(([, d]) => d.venc > 0 ? (d.inadAcum / d.venc) * 100 : null)
+        .filter((v) => v != null)
+      result[g] = media(vals)
+    })
+    return result
   }, [tipologiaRows])
 
+  // tipologiaChartData: % ponderada do último competencia (SUM/SUM por tipologia)
   const tipologiaChartData = useMemo(() => {
     const seed = {
-      Todos: { label: 'Todos', values: [], cor: BRAND.blueDeep },
-      'Incorporação': { label: 'Incorporação', values: [], cor: BRAND.blueRoyal },
-      Condomínio: { label: 'Condomínio', values: [], cor: BRAND.blueOcean },
-      Loteamento: { label: 'Loteamento', values: [], cor: BRAND.aqua },
+      Todos:        { label: 'Todos',        rows: [], cor: BRAND.blueDeep },
+      'Incorporação': { label: 'Incorporação', rows: [], cor: BRAND.blueRoyal },
+      Condomínio:   { label: 'Condomínio',   rows: [], cor: BRAND.blueOcean },
+      Loteamento:   { label: 'Loteamento',   rows: [], cor: BRAND.aqua },
     }
     snapshotTipologiaBase.forEach((r) => {
-      const v = asPct(r.inadimplencia_acumulada_pct ?? r.inadimplencia_mes_pct)
       const t = normalizeText(tipologiaOf(r))
-      seed.Todos.values.push(v)
-      if (t.includes('incorporacao')) seed['Incorporação'].values.push(v)
-      if (t.includes('condominio')) seed.Condomínio.values.push(v)
-      if (t.includes('loteamento')) seed.Loteamento.values.push(v)
+      seed.Todos.rows.push(r)
+      if (t.includes('incorporacao')) seed['Incorporação'].rows.push(r)
+      if (t.includes('condominio'))   seed.Condomínio.rows.push(r)
+      if (t.includes('loteamento'))   seed.Loteamento.rows.push(r)
     })
     return Object.values(seed).map((s) => ({
-      label: s.label,
-      cor: s.cor,
-      percentual: media(s.values),
-      media: mediaTipologia[s.label] || 0,
+      label:      s.label,
+      cor:        s.cor,
+      percentual: pctPondGrupo(s.rows),
+      valor:      s.rows.reduce((sum, r) => sum + (r.inadimplencia_acumulada_valor ?? 0), 0),
+      media:      mediaTipologia[s.label] || 0,
       ativo: gestorTipologias
         ? gestorTipologias.has(s.label)
         : s.label === 'Todos' ? filtros.tipologias.length === 0 : filtros.tipologias.includes(s.label),
     }))
   }, [snapshotTipologiaBase, mediaTipologia, filtros.tipologias, gestorTipologias])
 
+  // gestorChartData: % ponderada do último comp (SUM/SUM) + média histórica SUM/SUM por gestor
   const gestorChartData = useMemo(() => {
-    const acc = {}
+    // Snapshot: SUM/SUM por gestor
+    const accGest = {}
     snapshotGestorBase.forEach((r) => {
       const g = r.gestor || 'Sem gestor'
-      if (!acc[g]) acc[g] = []
-      acc[g].push(asPct(r.inadimplencia_acumulada_pct ?? r.inadimplencia_mes_pct))
+      if (!accGest[g]) accGest[g] = { inadAcum: 0, venc: 0 }
+      accGest[g].inadAcum += r.inadimplencia_acumulada_valor ?? 0
+      accGest[g].venc     += r.vencimento_acumulado_base     ?? 0
     })
-    const hist = {}
+    // Tier distribution: contagem de empreendimentos por tier no último competencia
+  const tierByGest = {}
+  snapshotGestorBase.forEach((r) => {
+    const g = r.gestor || 'Sem gestor'
+    if (!tierByGest[g]) tierByGest[g] = { t1: 0, t2: 0, t3: 0 }
+    const t = calcTier(r)
+    if (t === 'T1') tierByGest[g].t1++
+    else if (t === 'T2') tierByGest[g].t2++
+    else tierByGest[g].t3++
+  })
+
+  // Histórico: SUM/SUM por (gestor, competencia) → avg dos meses
+    const histByGestComp = {}
     gestorRows.forEach((r) => {
       const g = r.gestor || 'Sem gestor'
-      if (!hist[g]) hist[g] = []
-      hist[g].push(asPct(r.inadimplencia_acumulada_pct ?? r.inadimplencia_mes_pct))
+      const c = r.competencia
+      const k = `${g}||${c}`
+      if (!histByGestComp[k]) histByGestComp[k] = { g, inadAcum: 0, venc: 0 }
+      histByGestComp[k].inadAcum += r.inadimplencia_acumulada_valor ?? 0
+      histByGestComp[k].venc     += r.vencimento_acumulado_base     ?? 0
     })
-    return Object.entries(acc)
-      .map(([gestor, vals]) => ({
-        gestor,
-        percentual: media(vals),
-        media: media(hist[gestor] || []),
-        ativo: localGestorSel.includes(gestor),
-      }))
-      .sort((a, b) => b.percentual - a.percentual)
+    const histMedia = {}
+    Object.values(histByGestComp).forEach(({ g, inadAcum, venc }) => {
+      if (!histMedia[g]) histMedia[g] = []
+      if (venc > 0) histMedia[g].push((inadAcum / venc) * 100)
+    })
+
+    return Object.entries(accGest)
+      .map(([gestor, d]) => {
+        const gT = tierByGest[gestor] || { t1: 0, t2: 0, t3: 0 }
+        return {
+          gestor,
+          percentual: d.venc > 0 ? (d.inadAcum / d.venc) * 100 : null,
+          valor:      d.inadAcum,
+          media:      media(histMedia[gestor] || []),
+          ativo:      localGestorSel.includes(gestor),
+          tier:       gT.t3 > 0 ? 'T3' : gT.t2 > 0 ? 'T2' : gT.t1 > 0 ? 'T1' : null,
+        }
+      })
+      .sort((a, b) => (b.percentual ?? 0) - (a.percentual ?? 0))
       .slice(0, 10)
       .map((r, i) => ({ ...r, corEscala: GESTOR_SCALE[Math.min(i, GESTOR_SCALE.length - 1)] }))
   }, [snapshotGestorBase, gestorRows, localGestorSel])
@@ -326,7 +499,7 @@ export function Dashboard({ data }) {
   // Base da tabela: filtra tipologia/gestor/cluster (globais) + localGestorSel do gráfico,
   // mas NÃO filtra por empreendimento — para não sumir linhas ao marcar checkboxes
   const empreendimentosTableBase = useMemo(() => {
-    return (dadosEstruturaisBrutos || []).filter((r) => {
+    return dadosEstruturais.filter((r) => {
       if (!r.competencia) return false
       if (filtros.tipologias.length && !filtros.tipologias.includes(tipologiaOf(r))) return false
       if (filtros.gestores.length  && !filtros.gestores.includes(r.gestor))          return false
@@ -334,7 +507,7 @@ export function Dashboard({ data }) {
       if (localGestorSel.length    && !localGestorSel.includes(r.gestor))            return false
       return true
     })
-  }, [dadosEstruturaisBrutos, filtros.tipologias, filtros.gestores, filtros.clusters, localGestorSel])
+  }, [dadosEstruturais, filtros.tipologias, filtros.gestores, filtros.clusters, localGestorSel])
 
   const empreendimentosRows = useMemo(() => {
     const byEmp = {}
@@ -356,6 +529,7 @@ export function Dashboard({ data }) {
         valor: ult?.inadimplencia_acumulada_valor ?? 0,
         tendencia: ult?.tendencia_mensal || '-',
         ranking: ult?.ranking_vertical_acumulada ?? null,
+        tier: calcTier(ult),
       }
     })
     return rows.sort((a, b) => {
@@ -474,6 +648,7 @@ export function Dashboard({ data }) {
                   <Tooltip formatter={(v) => [formatarPercentual(v), 'Inadimplência atual']} contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }} />
                   <Bar dataKey="percentual" radius={[7, 7, 0, 0]} isAnimationActive={false} onClick={handleTipologiaClick} cursor="pointer" shape={<TipologiaBarShape />}>
                     <LabelList dataKey="percentual" position="top" fill={BRAND.text} fontSize={11} fontWeight={700} formatter={(v) => formatarPercentual(v)} />
+                    <LabelList dataKey="valor" position="insideBottom" fill="#ffffff" fontSize={10} fontWeight={700} formatter={(v) => fmtAbrev(v)} />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
@@ -494,10 +669,12 @@ export function Dashboard({ data }) {
                   <Tooltip formatter={(v) => [formatarPercentual(v), 'Inadimplência atual']} contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }} />
                   <Bar dataKey="percentual" radius={[0, 7, 7, 0]} isAnimationActive={false} onClick={handleGestorClick} cursor="pointer" shape={<GestorBarShape />}>
                     <LabelList dataKey="percentual" position="right" fill={BRAND.text} fontSize={11} fontWeight={700} formatter={(v) => formatarPercentual(v)} />
+                    <LabelList dataKey="valor" position="insideRight" fill="#ffffff" fontSize={10} fontWeight={700} formatter={(v) => fmtAbrev(v)} />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
+            <TierExplanation />
           </div>
         </div>
 
@@ -551,6 +728,9 @@ export function Dashboard({ data }) {
                   <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('ranking')}>
                     <div className="flex items-center justify-end">Ranking<ColInfo tip={"Posição entre empreendimentos da mesma vertical.\nColuna BD: ranking_vertical_acumulada"} /><SortIndicator currentSort={sortConfig} columnKey="ranking" /></div>
                   </th>
+                  <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('tier')}>
+                    <div className="flex items-center justify-end">Tier<ColInfo tip={"Incorporação — Mensal: ≤15% T1 · ≤20% T2 · >20% T3 | Acum.: ≤3% T1 · ≤4,5% T2 · >4,5% T3\nLot./Cond. — Mensal: ≤20% T1 · ≤25% T2 · >25% T3 | Acum.: ≤5% T1 · ≤7,5% T2 · >7,5% T3\nPior dos dois critérios prevalece."} /><SortIndicator currentSort={sortConfig} columnKey="tier" /></div>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -582,6 +762,7 @@ export function Dashboard({ data }) {
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{formatarMoeda(row.valor)}</td>
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{row.tendencia}</td>
                     <td className="px-3 py-2 text-[12px] text-right font-semibold text-slate-700">{row.ranking ?? '-'}</td>
+                    <td className="px-3 py-2 text-right"><TierBadge tier={row.tier} /></td>
                   </tr>
                   )
                 })}

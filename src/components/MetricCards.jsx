@@ -72,7 +72,7 @@ function LinhaAno({ ano, media, total, modo, projetado, tipo, valorAbs }) {
         className={clsx('text-[11px] font-bold whitespace-nowrap', projetado ? 'text-amber-700' : 'text-slate-600')}
       >
         {tipo === 'pct' ? formatarPercentual(valor) : fmtR(valor, true)}
-        {!showTotal && <span className="text-slate-400 font-normal ml-0.5">/mês</span>}
+        {!showTotal && tipo === 'moeda' && <span className="text-slate-400 font-normal ml-0.5">/mês</span>}
         {tipo === 'pct' && valorAbs != null && (
           <span className="text-slate-400 font-normal ml-1">/ {fmtR(valorAbs, true)}</span>
         )}
@@ -170,25 +170,35 @@ export function MetricCards({ metricas }) {
       ),
     },
     {
-      titulo:            'Inadimplência Acumulada',
-      valorHero:         formatarPercentual(metricas.inadimplenciaAcumulada),
-      valorHeroAbs:      metricas.inadimplenciaAbsolutaAcumulada,
-      deltaMoM:          metricas.deltaInadimplencia,
-      deltaYoY:          metricas.yoyInadimplencia,
+      titulo:            modoInadimpl === 'acum' ? 'Inadimplência Acumulada' : 'Inadimplência Mensal',
+      isInadimpl:        true,
+      valorHero:         modoInadimpl === 'acum'
+        ? formatarPercentual(metricas.inadimplenciaAcumulada)
+        : formatarPercentual(metricas.inadimplenciaMes),
+      valorHeroAbs:      modoInadimpl === 'acum'
+        ? metricas.inadimplenciaAbsolutaAcumulada
+        : metricas.inadimplenciaAbsolutaMensal,
+      deltaMoM:          modoInadimpl === 'acum' ? metricas.deltaInadimplencia    : metricas.deltaInadimplenciaMes,
+      deltaYoY:          modoInadimpl === 'acum' ? metricas.yoyInadimplencia      : metricas.yoyInadimplenciaMes,
       deltaInvertida:    true,
-      tooltipHero:       'Inadimplência Acumulada',
-      valorSecundario:   formatarPercentual(metricas.inadimplenciaMediaMensal),
-      valorSecundarioAbs: metricas.inadimplenciaAbsolutaMediaMensal,
-      labelSecundario:   'MÉDIA MENSAL HISTÓRICA',
-      tooltipSecundario: 'Média mensal histórica de todo o período',
+      tooltipHero:       modoInadimpl === 'acum'
+        ? 'Do total vencido acumulado no portfólio, quanto está sem pagar'
+        : 'Do total gerado no mês, quanto foi vencido e não pago',
+      valorSecundario:   modoInadimpl === 'acum'
+        ? formatarPercentual(metricas.inadimplenciaU12mAcumulada)
+        : formatarPercentual(metricas.inadimplenciaU12mMensal),
+      valorSecundarioAbs: modoInadimpl === 'acum'
+        ? metricas.inadimplenciaU12mAbsAcumulada
+        : metricas.inadimplenciaU12mAbsMensal,
+      labelSecundario:   modoInadimpl === 'acum' ? 'MÉDIA U12M ACUMULADA' : 'MÉDIA U12M MENSAL',
+      tooltipSecundario: modoInadimpl === 'acum'
+        ? 'Média dos últimos 12 meses de inadimplência acumulada no portfólio'
+        : 'Média dos últimos 12 meses de inadimplência mensal no portfólio',
       cor:               inadimCor,
       bordaCor:          inadimCor,
-      anosCampo:         'mediaInadimpl',
-      anosCampoAlt:      'mediaInadimplMensal',
-      anosCampoAbs:      'mediaInadimplAbs',
-      anosCampoAltAbs:   'mediaInadimplMensalAbs',
-      labelAno:          'Inadim. acumulada por ano',
-      labelAnoAlt:       'Inadim. mensal por ano',
+      anosCampo:         modoInadimpl === 'acum' ? 'mediaInadimpl' : 'mediaInadimplMensal',
+      anosCampoAbs:      modoInadimpl === 'acum' ? 'mediaInadimplAbs' : 'mediaInadimplMensalAbs',
+      labelAno:          modoInadimpl === 'acum' ? 'Inadim. acumulada por ano' : 'Inadim. mensal por ano',
       tipoAno:           'pct',
       Icon: () => (
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
@@ -226,11 +236,22 @@ export function MetricCards({ metricas }) {
           className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col"
           style={{ borderLeftWidth: '3px', borderLeftColor: card.bordaCor }}
         >
-          {/* Topo: título + ícone */}
+          {/* Topo: título + toggle (inadimplência) + ícone */}
           <div className="flex justify-between items-start mb-2.5">
-            <h3 className="text-slate-500 text-[11px] font-bold m-0 uppercase tracking-[0.6px] leading-[1.4] max-w-[70%]">
-              {card.titulo}
-            </h3>
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 mr-2">
+              <h3 className="text-slate-500 text-[11px] font-bold m-0 uppercase tracking-[0.6px] leading-[1.4] shrink min-w-0 truncate">
+                {card.titulo}
+              </h3>
+              {card.isInadimpl && (
+                <span className="shrink-0">
+                  <TogglePill
+                    modo={modoInadimpl}
+                    onChange={setModoInadimpl}
+                    opcoes={[['acum', 'ACUM.'], ['mes', 'MÊS']]}
+                  />
+                </span>
+              )}
+            </div>
             <card.Icon />
           </div>
 
@@ -273,16 +294,9 @@ export function MetricCards({ metricas }) {
 
           {/* Breakdown por ano */}
           {(() => {
-            const isInadimpl = !!card.anosCampoAlt
-            const campoAtivo = isInadimpl
-              ? (modoInadimpl === 'acum' ? card.anosCampo : card.anosCampoAlt)
-              : card.anosCampo
-            const campoAtivoAbs = isInadimpl
-              ? (modoInadimpl === 'acum' ? card.anosCampoAbs : card.anosCampoAltAbs)
-              : null
-            const labelAtivo = isInadimpl
-              ? (modoInadimpl === 'acum' ? card.labelAno : card.labelAnoAlt)
-              : (card.tipoAno === 'moeda' && modoCards === 'soma' ? card.labelAnoSoma : card.labelAno)
+            const labelAtivo = card.tipoAno === 'moeda' && modoCards === 'soma'
+              ? card.labelAnoSoma
+              : card.labelAno
 
             return (
               <div className="border-t-2 border-slate-100 pt-2.5 mt-3.5">
@@ -290,14 +304,7 @@ export function MetricCards({ metricas }) {
                   <p className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.5px] m-0">
                     {labelAtivo}
                   </p>
-                  {isInadimpl && (
-                    <TogglePill
-                      modo={modoInadimpl}
-                      onChange={setModoInadimpl}
-                      opcoes={[['acum', 'ACUM.'], ['mes', 'MÊS']]}
-                    />
-                  )}
-                  {!isInadimpl && card.tipoAno === 'moeda' && (
+                  {!card.isInadimpl && card.tipoAno === 'moeda' && (
                     <TogglePill modo={modoCards} onChange={setModoCards} />
                   )}
                 </div>
@@ -305,12 +312,12 @@ export function MetricCards({ metricas }) {
                   <LinhaAno
                     key={ano}
                     ano={ano}
-                    media={d[campoAtivo]}
+                    media={d[card.anosCampo]}
                     total={card.totalCampo ? d[card.totalCampo] : null}
                     modo={modoCards}
                     projetado={d.projetado}
                     tipo={card.tipoAno}
-                    valorAbs={campoAtivoAbs ? d[campoAtivoAbs] : null}
+                    valorAbs={card.anosCampoAbs ? d[card.anosCampoAbs] : null}
                   />
                 ))}
               </div>

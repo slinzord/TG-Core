@@ -462,9 +462,20 @@ export function useDashboardData() {
     }
 
     // Sobrescreve campos de inadimplência com origem oficial:
-    // sandbox.tgcore_mesa_equity.tb_ranking_inadimplencia
-    const estrut = dadosEstruturais
-    if (!estrut || estrut.length === 0) return baseMetricas
+    // sandbox.tgcore_mesa_equity.tb_inadimplencia_fisica_financiamento
+    if (!dadosEstruturais || dadosEstruturais.length === 0) return baseMetricas
+
+    // Deduplicar: a tabela física pode ter múltiplos snapshot_dates por (empreendimento, competencia).
+    // Mantém apenas o snapshot mais recente para não inflar somas de R$.
+    const _latestSnap = {}
+    dadosEstruturais.forEach((r) => {
+      if (!r.nome_empreendimento || !r.competencia) return
+      const key = `${r.nome_empreendimento}||${r.competencia}`
+      if (!_latestSnap[key] || (r.snapshot_date ?? '') > (_latestSnap[key].snapshot_date ?? '')) {
+        _latestSnap[key] = r
+      }
+    })
+    const estrut = Object.values(_latestSnap)
 
     const toPct = (v) => {
       if (v == null || Number.isNaN(v)) return null
@@ -473,37 +484,61 @@ export function useDashboardData() {
     const avg = (arr) => (arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null)
     const deltaPct = (a, b) => (a != null && b != null && b !== 0) ? ((a - b) / b) * 100 : null
 
-    const byComp = {}
+    // Somas por competencia: inadimplência acumulada, mensal (R$) e vencimentos base (denominadores)
+    const sumAcumPorComp    = {}
+    const sumMesPorComp     = {}
+    const sumVencPorComp    = {}  // vencimento_acumulado_base → denominador para % acumulada
+    const sumVencMesPorComp = {}  // vencimento_mes_base       → denominador para % mensal
     estrut.forEach((r) => {
+      if (!r.competencia) return
       const c = r.competencia
-      if (!c) return
-      const v = toPct(
-        r.inadimplencia_acumulada_pct ??
-        r.inadimplencia_mes_pct
-      )
-      if (v == null) return
-      if (!byComp[c]) byComp[c] = []
-      byComp[c].push(v)
+      sumAcumPorComp[c]    = (sumAcumPorComp[c]    ?? 0) + (r.inadimplencia_acumulada_valor ?? 0)
+      sumMesPorComp[c]     = (sumMesPorComp[c]     ?? 0) + (r.inadimplencia_mes_valor       ?? 0)
+      sumVencPorComp[c]    = (sumVencPorComp[c]    ?? 0) + (r.vencimento_acumulado_base     ?? 0)
+      sumVencMesPorComp[c] = (sumVencMesPorComp[c] ?? 0) + (r.vencimento_mes_base           ?? 0)
     })
 
-    const comps = Object.keys(byComp).sort()
+    // % ponderada por competencia: SUM(inadimplência) / SUM(vencimento base)
+    const comps = Object.keys(sumAcumPorComp).sort()
     if (!comps.length) return baseMetricas
 
-    const serie = comps.map((c) => ({ comp: c, val: avg(byComp[c]) }))
+    const pctPond = (inadSum, vencSum) =>
+      vencSum > 0 ? (inadSum / vencSum) * 100 : null
+
+    const serie = comps.map((c) => ({
+      comp:   c,
+      val:    pctPond(sumAcumPorComp[c], sumVencPorComp[c]),
+      valMes: pctPond(sumMesPorComp[c],  sumVencMesPorComp[c]),
+    }))
     const ultE = serie[serie.length - 1]
     const penE = serie.length > 1 ? serie[serie.length - 2] : null
-    const ymUlt = (ultE.comp || '').slice(0, 7)
+    const ymUlt     = (ultE.comp || '').slice(0, 7)
     const ymYoYEstr = ymUlt ? `${String(Number(ymUlt.slice(0, 4)) - 1)}-${ymUlt.slice(5, 7)}` : null
     const refYoYEstr = ymYoYEstr ? serie.find((s) => (s.comp || '').slice(0, 7) === ymYoYEstr) : null
 
-    const mediaMensalEstr = avg(serie.map((s) => s.val).filter((v) => v != null))
-    const ultimoMesVals = estrut
-      .filter((r) => r.competencia === ultE.comp)
-      .map((r) => toPct(r.inadimplencia_mes_pct))
-      .filter((v) => v != null)
-    const inadMesEstr = avg(ultimoMesVals)
+    // % U12M portfolio: SUM(soma_inadimpl_*_u12m) / SUM(soma_venc_*_u12m) no último competencia
+    // soma_* são janelas deslizantes de 12 meses pré-calculadas por empreendimento na tabela.
+    // Auditável no Excel: =soma_inadimpl_acum_u12m / soma_venc_acum_u12m por empreendimento.
+    const ultCompRows = estrut.filter((r) => r.competencia === ultE.comp)
+    const ultComps12 = comps.slice(-12)
 
-    // Para cada ano, usa apenas o último competencia disponível (mesmo critério do gráfico de tipologia)
+    const _sumAcum12Num = ultCompRows.reduce((s, r) => s + (r.soma_inadimpl_acum_u12m ?? 0), 0)
+    const _sumAcum12Den = ultCompRows.reduce((s, r) => s + (r.soma_venc_acum_u12m    ?? 0), 0)
+    const inadimplenciaU12mAcumulada = _sumAcum12Den > 0 ? (_sumAcum12Num / _sumAcum12Den) * 100 : null
+
+    const _sumMes12Num = ultCompRows.reduce((s, r) => s + (r.soma_inadimpl_mes_u12m ?? 0), 0)
+    const _sumMes12Den = ultCompRows.reduce((s, r) => s + (r.soma_venc_mes_u12m     ?? 0), 0)
+    const inadimplenciaU12mMensal = _sumMes12Den > 0 ? (_sumMes12Num / _sumMes12Den) * 100 : null
+
+    // U12M em R$: média das somas de inadimplência das últimas 12 competencias
+    const inadimplenciaU12mAbsAcumulada = avg(
+      ultComps12.map((c) => sumAcumPorComp[c]).filter((v) => v != null && v > 0)
+    )
+    const inadimplenciaU12mAbsMensal = avg(
+      ultComps12.map((c) => sumMesPorComp[c]).filter((v) => v != null && v > 0)
+    )
+
+    // Para cada ano, usa apenas o último competencia disponível
     const anoLastComp = {}
     estrut.forEach((r) => {
       if (!r.competencia) return
@@ -511,61 +546,38 @@ export function useDashboardData() {
       if (!anoLastComp[ano] || r.competencia > anoLastComp[ano]) anoLastComp[ano] = r.competencia
     })
 
-    // Soma por competencia: acumulada (R$) e mensal (R$) — sem financiamento
-    const sumAcumPorComp = {}
-    const sumMesPorComp  = {}
-    estrut.forEach((r) => {
-      if (!r.competencia) return
-      const c = r.competencia
-      sumAcumPorComp[c] = (sumAcumPorComp[c] ?? 0) + (r.inadimplencia_acumulada_valor ?? 0)
-      sumMesPorComp[c]  = (sumMesPorComp[c]  ?? 0) + (r.inadimplencia_mes_valor       ?? 0)
-    })
-
-    // Valores absolutos sem financiamento para o card hero
-    const inadAbsAcumEstr = sumAcumPorComp[ultE.comp] ?? null
-    const inadAbsMensalEstr = avg(Object.values(sumMesPorComp).filter((v) => v != null && v > 0))
-
-    const porAnoEstr = {}
-    estrut.forEach((r) => {
-      if (!r.competencia) return
-      const ano = r.competencia.slice(0, 4)
-      if (r.competencia !== anoLastComp[ano]) return
-      if (!porAnoEstr[ano]) porAnoEstr[ano] = { acum: [], mes: [] }
-      const vAcum = toPct(r.inadimplencia_acumulada_pct)
-      const vMes  = toPct(r.inadimplencia_mes_pct)
-      if (vAcum != null) porAnoEstr[ano].acum.push(vAcum)
-      if (vMes  != null) porAnoEstr[ano].mes.push(vMes)
-    })
+    // porAno: % SUM/SUM do último competencia do ano + R$ abs
     const porAnoAtualizado = { ...baseMetricas.porAno }
-    Object.entries(porAnoEstr).forEach(([ano, d]) => {
-      if (porAnoAtualizado[ano]) {
-        const lastComp = anoLastComp[ano]
-        // Abs acumulada: soma de todos empreendimentos no último competencia do ano
-        const acumAbsAno = sumAcumPorComp[lastComp] ?? null
-        // Abs mensal: média das somas mensais dentro do ano
-        const mesCompVals = Object.entries(sumMesPorComp)
-          .filter(([c]) => c.slice(0, 4) === ano)
-          .map(([, v]) => v)
-        const mesAbsAno = avg(mesCompVals.filter((v) => v != null && v > 0))
-        porAnoAtualizado[ano] = {
-          ...porAnoAtualizado[ano],
-          mediaInadimpl:          avg(d.acum),
-          mediaInadimplMensal:    avg(d.mes),
-          mediaInadimplAbs:       acumAbsAno,
-          mediaInadimplMensalAbs: mesAbsAno,
-        }
+    Object.entries(anoLastComp).forEach(([ano, lastComp]) => {
+      if (!porAnoAtualizado[ano]) return
+      const venc = sumVencPorComp[lastComp] ?? 0
+      const mesCompVals = Object.entries(sumMesPorComp)
+        .filter(([c]) => c.slice(0, 4) === ano)
+        .map(([, v]) => v)
+      const mesAbsAno = avg(mesCompVals.filter((v) => v != null && v > 0))
+      porAnoAtualizado[ano] = {
+        ...porAnoAtualizado[ano],
+        mediaInadimpl:          pctPond(sumAcumPorComp[lastComp], sumVencPorComp[lastComp] ?? 0),
+        mediaInadimplMensal:    pctPond(sumMesPorComp[lastComp],  sumVencMesPorComp[lastComp] ?? 0),
+        mediaInadimplAbs:       sumAcumPorComp[lastComp] ?? null,
+        mediaInadimplMensalAbs: mesAbsAno,
       }
     })
 
     return {
       ...baseMetricas,
-      inadimplenciaAcumulada:           ultE.val ?? baseMetricas.inadimplenciaAcumulada,
-      inadimplenciaMes:                 inadMesEstr ?? baseMetricas.inadimplenciaMes,
-      inadimplenciaMediaMensal:         mediaMensalEstr ?? baseMetricas.inadimplenciaMediaMensal,
-      inadimplenciaAbsolutaAcumulada:   inadAbsAcumEstr ?? baseMetricas.inadimplenciaAbsolutaAcumulada,
-      inadimplenciaAbsolutaMediaMensal: inadAbsMensalEstr ?? baseMetricas.inadimplenciaAbsolutaMediaMensal,
-      deltaInadimplencia:               deltaPct(ultE.val, penE?.val),
-      yoyInadimplencia:                 deltaPct(ultE.val, refYoYEstr?.val),
+      inadimplenciaAcumulada:           ultE.val    ?? baseMetricas.inadimplenciaAcumulada,
+      inadimplenciaMes:                 ultE.valMes ?? baseMetricas.inadimplenciaMes,
+      inadimplenciaAbsolutaAcumulada:   sumAcumPorComp[ultE.comp] ?? baseMetricas.inadimplenciaAbsolutaAcumulada,
+      inadimplenciaAbsolutaMensal:      sumMesPorComp[ultE.comp]  ?? null,
+      inadimplenciaU12mAcumulada,
+      inadimplenciaU12mMensal,
+      inadimplenciaU12mAbsAcumulada,
+      inadimplenciaU12mAbsMensal,
+      deltaInadimplencia:               deltaPct(ultE.val,    penE?.val),
+      yoyInadimplencia:                 deltaPct(ultE.val,    refYoYEstr?.val),
+      deltaInadimplenciaMes:            deltaPct(ultE.valMes, penE?.valMes),
+      yoyInadimplenciaMes:              deltaPct(ultE.valMes, refYoYEstr?.valMes),
       porAno: porAnoAtualizado,
     }
   }, [dadosPorMes, dadosEstruturais])
