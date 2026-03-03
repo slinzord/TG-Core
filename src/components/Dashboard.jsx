@@ -542,6 +542,20 @@ export function Dashboard({ data }) {
     }))
   }, [snapshotTipologiaBase, mediaTipologia, filtros.tipologias, gestorTipologias])
 
+  // Snapshot para o gráfico de tier — igual a snapshotTipologiaBase mas SEM o filtro tierEmpSet,
+  // evitando que o gráfico de tier se auto-filtre ao ser clicado.
+  const snapshotForTierChart = useMemo(() => {
+    const rows = dadosEstruturais.filter((r) => {
+      if (!r.competencia) return false
+      if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
+      if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
+      return true
+    })
+    if (!rows.length) return []
+    const comp = [...new Set(rows.map((r) => r.competencia))].sort().at(-1)
+    return rows.filter((r) => r.competencia === comp)
+  }, [dadosEstruturais, filtros.clusters, filtros.empreendimentos])
+
   // tierChartData: % acumulada ponderada e valor em aberto agrupados por tier do empreendimento
   const tierChartData = useMemo(() => {
     const TIERS = [
@@ -551,7 +565,7 @@ export function Dashboard({ data }) {
     ]
     const acc = {}
     TIERS.forEach(({ tier }) => { acc[tier] = { inadAcum: 0, venc: 0 } })
-    snapshotTipologiaBase.forEach((r) => {
+    snapshotForTierChart.forEach((r) => {
       const t = parseTier(r.tier_empreendimento_acumulada) ?? worstTier(r.tier_empreendimento_mensal, r.tier_empreendimento_acumulada)
       if (!t || !acc[t]) return
       acc[t].inadAcum += r.inadimplencia_acumulada_valor ?? 0
@@ -565,7 +579,7 @@ export function Dashboard({ data }) {
       valor:      acc[tier].inadAcum,
       ativo:      localTierSel.length === 0 || localTierSel.includes(tier),
     }))
-  }, [snapshotTipologiaBase, localTierSel])
+  }, [snapshotForTierChart, localTierSel])
 
   // gestorChartData: % ponderada do último comp (SUM/SUM) + média histórica SUM/SUM por gestor
   const gestorChartData = useMemo(() => {
@@ -688,18 +702,22 @@ export function Dashboard({ data }) {
         { pct: d.base > 0 ? (d.valor / d.base) * 100 : null, valor: d.valor },
       ])
     )
-    // Trimestral histórico completo para YoY no modo trimestral
+    // Trimestral YoY: pct = SUM/SUM (média ponderada), valor = média mensal do trimestre
     const yoyTrimestral = {}
-    Object.entries(byComp).forEach(([comp, d]) => {
-      const [year, mon] = comp.split('-').map(Number)
-      const key = `${year}-Q${Math.ceil(mon / 3)}`
-      if (!yoyTrimestral[key]) yoyTrimestral[key] = { valor: 0, base: 0 }
-      yoyTrimestral[key].valor += d.valor
-      yoyTrimestral[key].base  += d.base
-    })
+    Object.entries(byComp)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .forEach(([comp, d]) => {
+        const [year, mon] = comp.split('-').map(Number)
+        const key = `${year}-Q${Math.ceil(mon / 3)}`
+        if (!yoyTrimestral[key]) yoyTrimestral[key] = { pctValor: 0, pctBase: 0, n: 0 }
+        yoyTrimestral[key].pctValor += d.valor
+        yoyTrimestral[key].pctBase  += d.base
+        yoyTrimestral[key].n        += 1
+      })
     Object.keys(yoyTrimestral).forEach((k) => {
       const d = yoyTrimestral[k]
-      yoyTrimestral[k].pct = d.base > 0 ? (d.valor / d.base) * 100 : null
+      yoyTrimestral[k].pct   = d.pctBase > 0 ? (d.pctValor / d.pctBase) * 100 : null
+      yoyTrimestral[k].valor = d.n > 0 ? d.pctValor / d.n : 0
     })
 
     // Exibe apenas a partir de fev/24
@@ -718,23 +736,24 @@ export function Dashboard({ data }) {
     if (periodoEvolucao === 'mensal') {
       periodos = mesesRaw.map((m) => ({ ...m, label: labelMesPeriodo(m.comp) }))
     } else {
+      // Trimestral: pct = SUM/SUM (média ponderada), valor = média mensal do trimestre
       const byQ = {}
       mesesRaw.forEach((m) => {
         const [year, mon] = m.comp.split('-').map(Number)
-        const q   = Math.ceil(mon / 3)
-        const key = `${year}-Q${q}`
-        if (!byQ[key]) byQ[key] = { valor: 0, base: 0 }
-        byQ[key].valor += m.valor
-        byQ[key].base  += m.base
+        const key = `${year}-Q${Math.ceil(mon / 3)}`
+        if (!byQ[key]) byQ[key] = { pctValor: 0, pctBase: 0, n: 0 }
+        byQ[key].pctValor += m.valor
+        byQ[key].pctBase  += m.base
+        byQ[key].n        += 1
       })
       periodos = Object.entries(byQ)
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([key, d]) => ({
           comp:  key,
           label: labelTrimestre(key),
-          valor: d.valor,
-          base:  d.base,
-          pct:   d.base > 0 ? (d.valor / d.base) * 100 : null,
+          valor: d.n > 0 ? d.pctValor / d.n : 0,                        // média mensal em aberto
+          base:  d.pctBase,
+          pct:   d.pctBase > 0 ? (d.pctValor / d.pctBase) * 100 : null, // SUM/SUM ponderado
         }))
     }
 
@@ -932,11 +951,16 @@ export function Dashboard({ data }) {
 
         <SectionLabel label="Indicadores Estruturais" />
         <div ref={sentinelRef} className="h-px" />
+        <MetricCards metricas={metricas} />
+
+        {/* Overlay compacto fixo — sem alterar o fluxo, sem bounce */}
         <div className={clsx(
-          'transition-shadow',
-          cardsSticky && 'sticky top-0 z-40 bg-white/95 backdrop-blur-sm shadow-md -mx-8 px-8 pt-3 pb-1'
+          'fixed top-0 inset-x-0 z-40 bg-white/95 backdrop-blur-sm transition-transform duration-200',
+          cardsSticky ? 'translate-y-0 shadow-md' : '-translate-y-full'
         )}>
-          <MetricCards metricas={metricas} compact={cardsSticky} />
+          <div className="max-w-[1600px] mx-auto px-8 pt-3 pb-2">
+            <MetricCards metricas={metricas} compact />
+          </div>
         </div>
 
         {analise && (
