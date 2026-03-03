@@ -104,7 +104,7 @@ function DeltaBadge({ label, valor, invert = false }) {
   )
 }
 
-export function MetricCards({ metricas }) {
+export function MetricCards({ metricas, compact = false }) {
   if (!metricas) return null
 
   const [modoCards, setModoCards] = useState('media')
@@ -236,22 +236,11 @@ export function MetricCards({ metricas }) {
           className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col"
           style={{ borderLeftWidth: '3px', borderLeftColor: card.bordaCor }}
         >
-          {/* Topo: título + toggle (inadimplência) + ícone */}
+          {/* Topo: título + ícone */}
           <div className="flex justify-between items-start mb-2.5">
-            <div className="flex items-center gap-1.5 min-w-0 flex-1 mr-2">
-              <h3 className="text-slate-500 text-[11px] font-bold m-0 uppercase tracking-[0.6px] leading-[1.4] shrink min-w-0 truncate">
-                {card.titulo}
-              </h3>
-              {card.isInadimpl && (
-                <span className="shrink-0">
-                  <TogglePill
-                    modo={modoInadimpl}
-                    onChange={setModoInadimpl}
-                    opcoes={[['acum', 'ACUM.'], ['mes', 'MÊS']]}
-                  />
-                </span>
-              )}
-            </div>
+            <h3 className="text-slate-500 text-[11px] font-bold m-0 uppercase tracking-[0.6px] leading-[1.4] shrink min-w-0 truncate mr-2">
+              {card.titulo}
+            </h3>
             <card.Icon />
           </div>
 
@@ -299,14 +288,20 @@ export function MetricCards({ metricas }) {
               : card.labelAno
 
             return (
-              <div className="border-t-2 border-slate-100 pt-2.5 mt-3.5">
+              <div className={clsx('border-t-2 border-slate-100 pt-2.5 mt-3.5', compact && 'hidden')}>
                 <div className="flex justify-between items-center mb-1.5">
                   <p className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.5px] m-0">
                     {labelAtivo}
                   </p>
-                  {!card.isInadimpl && card.tipoAno === 'moeda' && (
+                  {card.isInadimpl ? (
+                    <TogglePill
+                      modo={modoInadimpl}
+                      onChange={setModoInadimpl}
+                      opcoes={[['acum', 'ACUM.'], ['mes', 'MÊS']]}
+                    />
+                  ) : (card.tipoAno === 'moeda' && (
                     <TogglePill modo={modoCards} onChange={setModoCards} />
-                  )}
+                  ))}
                 </div>
                 {anos.map(([ano, d]) => (
                   <LinhaAno

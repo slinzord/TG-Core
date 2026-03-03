@@ -4,6 +4,7 @@ import {
   BarChart,
   ComposedChart,
   Bar,
+  Cell,
   Line,
   XAxis,
   YAxis,
@@ -11,6 +12,7 @@ import {
   Tooltip,
   ResponsiveContainer,
   LabelList,
+  ReferenceLine,
 } from 'recharts'
 import { MetricCards } from './MetricCards'
 import { formatarData, formatarPercentual } from '../utils/dataUtils'
@@ -67,6 +69,40 @@ function formatarMoeda(valor) {
   }).format(valor)
 }
 
+// ── Helpers de período para o gráfico de evolução ──────────────────────────
+
+const MESES_ABREV = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez']
+
+function labelMesPeriodo(comp) {
+  if (!comp || comp.length < 7) return comp
+  const [year, mon] = comp.split('-').map(Number)
+  return `${MESES_ABREV[mon - 1]}/${String(year).slice(2)}`
+}
+
+function addMeses(comp, n) {
+  const [year, mon] = comp.split('-').map(Number)
+  const total = year * 12 + (mon - 1) + n
+  const y = Math.floor(total / 12)
+  const m = (total % 12) + 1
+  return `${y}-${String(m).padStart(2, '0')}`
+}
+
+function addTrimestres(comp, n) {
+  // comp: "2024-Q3"
+  const [year, q] = comp.replace('Q', '').split('-').map(Number)
+  const total = year * 4 + (q - 1) + n
+  const y = Math.floor(total / 4)
+  const qt = (total % 4) + 1
+  return `${y}-Q${qt}`
+}
+
+function labelTrimestre(comp) {
+  // "2024-Q3" → "Q3/24"
+  return comp.replace(/(\d{4})-Q(\d)/, (_, y, q) => `Q${q}/${y.slice(2)}`)
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+
 function fmtAbrev(v) {
   if (!v) return ''
   if (v >= 1_000_000_000) return `R$ ${(v / 1_000_000_000).toFixed(1)}B`
@@ -88,75 +124,100 @@ function media(values) {
   return values.length ? values.reduce((s, v) => s + v, 0) / values.length : 0
 }
 
-// Tier por thresholds absolutos — dois critérios independentes, pior prevalece.
-// [t1_max, t2_max]: valor <= t1_max → T1 | <= t2_max → T2 | > t2_max → T3
-const TIER_LIMITES = {
-  incorporacao: { mes: [15, 20], acum: [3, 4.5] },
-  default:      { mes: [20, 25], acum: [5, 7.5] },
+// Threshold T1 acumulada por tipologia — usado como meta no gráfico de tipologia.
+// "Todos" usa o threshold de Incorporação conforme definição do usuário.
+const T1_META_ACUM = { 'Todos': 3, 'Incorporação': 3, 'Urbanismo': 3 }
+
+// Converte o tier do SQL ('TIER 1 - Bom', 'TIER 2 - Atenção', 'TIER 3 - Crítico') para
+// o formato curto usado no frontend ('T1', 'T2', 'T3').
+function parseTier(sqlTier) {
+  if (!sqlTier) return null
+  if (sqlTier.startsWith('TIER 1')) return 'T1'
+  if (sqlTier.startsWith('TIER 2')) return 'T2'
+  if (sqlTier.startsWith('TIER 3')) return 'T3'
+  return null
 }
-function _scoreDim(v, [t1, t2]) {
-  return v <= t1 ? 'T1' : v <= t2 ? 'T2' : 'T3'
+
+// Retorna o pior (maior número) entre dois tiers. Usado quando a tabela não tem
+// a coluna consolidada e precisa derivá-la de mensal + acumulada.
+function worstTier(a, b) {
+  const order = { T3: 3, T2: 2, T1: 1, null: 0 }
+  const ta = parseTier(a), tb = parseTier(b)
+  if (!ta && !tb) return null
+  return (order[ta] ?? 0) >= (order[tb] ?? 0) ? ta : tb
 }
-function calcTier(r) {
-  const vert = normalizeText(tipologiaOf(r))
-  const lim  = vert.includes('incorporacao') ? TIER_LIMITES.incorporacao : TIER_LIMITES.default
-  const tAcum = _scoreDim(asPct(r.inadimplencia_acumulada_pct), lim.acum)
-  const tMes  = _scoreDim(asPct(r.inadimplencia_mes_pct),      lim.mes)
-  // pior dos dois critérios prevalece
-  return tAcum > tMes ? tAcum : tMes
+
+// Label com fundo pill semi-transparente — sem stroke nas letras.
+// horizontal=false → barra vertical (posição insideBottom)
+// horizontal=true  → barra horizontal (posição insideRight)
+function PillLabel({ x, y, width, height, value, horizontal = false }) {
+  if (!value) return null
+  const text  = fmtAbrev(value)
+  const fSize = 9
+  const padX  = 5
+  const padY  = 2
+  const pillW = text.length * fSize * 0.58 + padX * 2
+  const pillH = fSize + padY * 2
+
+  const cx = horizontal ? x + width - pillW / 2 - 6 : x + width / 2
+  const cy = horizontal ? y + height / 2            : y + height - pillH / 2 - 5
+
+  if (horizontal && width < pillW + 14) return null
+  if (!horizontal && width < 24)        return null
+
+  return (
+    <g>
+      <rect
+        x={cx - pillW / 2} y={cy - pillH / 2}
+        width={pillW}       height={pillH}
+        rx={3}
+        fill="rgba(0,16,50,0.32)"
+      />
+      <text
+        x={cx} y={cy + fSize / 2 - 0.5}
+        textAnchor="middle"
+        fill="#ffffff"
+        fontSize={fSize}
+        fontWeight="700"
+      >
+        {text}
+      </text>
+    </g>
+  )
 }
 
 function TipologiaBarShape(props) {
   const { x, y, width, height, payload } = props
-  const value = payload?.percentual || 0
-  const marker = payload?.media || 0
-  const ratio = value > 0 ? Math.min(1, marker / value) : 0
-  const markerY = y + height * (1 - ratio)
   return (
-    <g>
-      <rect
-        x={x}
-        y={y}
-        width={width}
-        height={height}
-        rx={7}
-        ry={7}
-        fill={payload?.cor}
-        fillOpacity={payload?.ativo ? 1 : 0.45}
-        stroke={payload?.ativo ? BRAND.text : 'transparent'}
-        strokeWidth={payload?.ativo ? 1.1 : 0}
-      />
-      {value > 0 && (
-        <line
-          x1={x + 4}
-          x2={x + width - 4}
-          y1={Math.max(y + 2, Math.min(y + height - 2, markerY))}
-          y2={Math.max(y + 2, Math.min(y + height - 2, markerY))}
-          stroke="#ffffff"
-          strokeWidth={1.5}
-          strokeOpacity={0.95}
-        />
-      )}
-    </g>
+    <rect
+      x={x}
+      y={y}
+      width={width}
+      height={height}
+      rx={7}
+      ry={7}
+      fill={payload?.cor}
+      fillOpacity={payload?.ativo ? 1 : 0.45}
+      stroke={payload?.ativo ? BRAND.text : 'transparent'}
+      strokeWidth={payload?.ativo ? 1.1 : 0}
+    />
   )
 }
 
 function GestorBarShape(props) {
   const { x, y, width, height, payload } = props
-  const value = payload?.percentual || 0
-  const marker = payload?.media || 0
-  const ratio = value > 0 ? Math.min(1, marker / value) : 0
-  const markerX = x + width * ratio
 
   // Tier pill no centro da barra
-  const TIER_COLOR = { T1: '#10b981', T2: '#f59e0b', T3: '#ef4444' }
+  const TIER_COLOR = { T1: '#047857 ', T2: '#b45309 ', T3: '#b91c1c  ' }
+  const TIER_LABEL = { T1: 'T1', T2: 'T2', T3: 'T3' }
   const tierStr   = payload?.tier
   const tierColor = TIER_COLOR[tierStr]
+  const tierLabel = TIER_LABEL[tierStr] || tierStr
   const cy        = y + height / 2
-  const pillW     = 22
-  const pillH     = 12
+  const pillW     = 48
+  const pillH     = 13
   const pillCx    = x + width / 2
-  const showPill  = width > 45 && tierStr && tierColor
+  const showPill  = width > 65 && tierStr && tierColor
 
   return (
     <g>
@@ -172,17 +233,6 @@ function GestorBarShape(props) {
         stroke={payload?.ativo ? BRAND.text : 'transparent'}
         strokeWidth={payload?.ativo ? 1.1 : 0}
       />
-      {value > 0 && (
-        <line
-          x1={Math.max(x + 2, Math.min(x + width - 2, markerX))}
-          x2={Math.max(x + 2, Math.min(x + width - 2, markerX))}
-          y1={y + 2}
-          y2={y + height - 2}
-          stroke="#ffffff"
-          strokeWidth={1.5}
-          strokeOpacity={0.95}
-        />
-      )}
       {showPill && (
         <g>
           <rect
@@ -204,7 +254,7 @@ function GestorBarShape(props) {
             fontWeight="700"
             fill="#fff"
           >
-            {tierStr}
+            {tierLabel}
           </text>
         </g>
       )}
@@ -226,31 +276,39 @@ function SortIndicator({ currentSort, columnKey }) {
 function TierExplanation() {
   const rows = [
     { tier: 'T1 · Bom',     dot: 'bg-emerald-400', txt: 'text-emerald-700',
-      incorp: 'acum. ≤ 3% e mensal ≤ 15%', demais: 'acum. ≤ 5% e mensal ≤ 20%' },
+      incorp: 'acum. ≤ 3% e mensal ≤ 15%', demais: 'acum. ≤ 3% e mensal ≤ 20%' },
     { tier: 'T2 · Atenção', dot: 'bg-amber-400',   txt: 'text-amber-700',
-      incorp: 'acum. ≤ 4,5% e mensal ≤ 20%', demais: 'acum. ≤ 7,5% e mensal ≤ 25%' },
+      incorp: 'acum. ≤ 6% e mensal ≤ 20%', demais: 'acum. ≤ 6% e mensal ≤ 25%' },
     { tier: 'T3 · Crítico', dot: 'bg-red-400',     txt: 'text-red-600',
-      incorp: 'acum. > 4,5% ou mensal > 20%', demais: 'acum. > 7,5% ou mensal > 25%' },
+      incorp: 'acum. > 6% ou mensal > 20%', demais: 'acum. > 6% ou mensal > 25%' },
   ]
   return (
-    <div className="mt-3 pt-2.5 border-t border-slate-100">
-      <div className="grid grid-cols-[auto_1fr_1fr] gap-x-4 gap-y-1 items-center">
-        <div />
-        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-[0.5px]">Incorporação</span>
-        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-[0.5px]">Loteamento · Condomínio</span>
-        {rows.map(({ tier, dot, txt, incorp, demais }) => (
-          <>
-            <div key={tier} className="flex items-center gap-1.5 whitespace-nowrap">
-              <span className={`w-2 h-2 rounded-full ${dot} shrink-0`} />
-              <span className={`text-[10px] font-semibold ${txt}`}>{tier}</span>
-            </div>
+    <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 shadow-sm flex items-start gap-8">
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-[0.5px] mb-0.5">Incorporação</span>
+        {rows.map(({ tier, dot, txt, incorp }) => (
+          <div key={tier} className="flex items-center gap-2">
+            <span className={`w-2 h-2 rounded-full ${dot} shrink-0`} />
+            <span className={`text-[10px] font-semibold ${txt} w-[80px]`}>{tier}</span>
             <span className="text-[9.5px] text-slate-500">{incorp}</span>
-            <span className="text-[9.5px] text-slate-500">{demais}</span>
-          </>
+          </div>
         ))}
       </div>
-      <p className="text-[9px] text-slate-400 mt-1.5">
-        Pior dos dois critérios prevalece · Tier do gestor = pior resultado entre seus empreendimentos
+      <div className="w-px self-stretch bg-slate-100 shrink-0" />
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[9px] font-bold text-slate-400 uppercase tracking-[0.5px] mb-0.5">Urbanismo</span>
+        {rows.map(({ tier, dot, txt, demais }) => (
+          <div key={tier} className="flex items-center gap-2">
+            <span className={`w-2 h-2 rounded-full ${dot} shrink-0`} />
+            <span className={`text-[10px] font-semibold ${txt} w-[80px]`}>{tier}</span>
+            <span className="text-[9.5px] text-slate-500">{demais}</span>
+          </div>
+        ))}
+      </div>
+      <div className="flex-1" />
+      <p className="text-[9px] text-slate-400 self-end text-right leading-relaxed">
+        Pior dos dois critérios prevalece<br />
+        Tier do gestor = pior resultado entre seus empreendimentos
       </p>
     </div>
   )
@@ -293,6 +351,17 @@ export function Dashboard({ data }) {
   // Estado para ordenação da tabela (Padrão: Inadimp. U12M decrescente)
   const [sortConfig, setSortConfig] = useState({ key: 'mediaU12m', direction: 'desc' })
 
+  // Sticky cards
+  const sentinelRef = useRef(null)
+  const [cardsSticky, setCardsSticky] = useState(false)
+  useEffect(() => {
+    const el = sentinelRef.current
+    if (!el) return
+    const obs = new IntersectionObserver(([entry]) => setCardsSticky(!entry.isIntersecting), { threshold: 0 })
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [])
+
   // Ctrl key tracker para multi-seleção
   const ctrlRef = useRef(false)
   useEffect(() => {
@@ -305,8 +374,38 @@ export function Dashboard({ data }) {
 
   // Seleção local de gestor (visual apenas — sem filtro global)
   const [localGestorSel, setLocalGestorSel] = useState([])
+  // Seleção local de tier (filtra gráficos + tabela + cards via hook)
+  const [localTierSel, setLocalTierSel] = useState([])
+  // Análise textual gerada pelo backend
+  const [analise, setAnalise] = useState(null)   // { texto, fonte }
+  const [analiseLoading, setAnaliseLoading] = useState(false)
+  const [analiseMinimized, setAnaliseMinimized] = useState(false)
+  const [periodoEvolucao, setPeriodoEvolucao] = useState('mensal')
 
-  // ESC limpa todas as seleções (tipologias + empreendimentos + gestor do gráfico)
+  // Set de empreendimentos dos tiers selecionados — sem dependência de snapshotTipologiaBase
+  const tierEmpSet = useMemo(() => {
+    if (!localTierSel.length) return null
+    const latestByEmp = {}
+    dadosEstruturais.forEach(r => {
+      const k = r.nome_empreendimento
+      if (!k) return
+      if (!latestByEmp[k] || r.competencia > latestByEmp[k].competencia) latestByEmp[k] = r
+    })
+    const set = new Set()
+    Object.values(latestByEmp).forEach(r => {
+      const t = parseTier(r.tier_empreendimento_acumulada) ?? worstTier(r.tier_empreendimento_mensal, r.tier_empreendimento_acumulada)
+      if (localTierSel.includes(t)) set.add(r.nome_empreendimento)
+    })
+    return set
+  }, [dadosEstruturais, localTierSel])
+
+  // Sincroniza tier → hook: afeta metricas (cards) via dadosFiltrados
+  useEffect(() => {
+    handlers.setTierEmps(tierEmpSet ? [...tierEmpSet] : [])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tierEmpSet])
+
+  // ESC limpa todas as seleções (tipologias + empreendimentos + gestor + tier)
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
@@ -316,11 +415,12 @@ export function Dashboard({ data }) {
           setLocalGestorSel([])
           handlers.toggleGestor(null, false)
         }
+        if (localTierSel.length > 0) setLocalTierSel([])
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [filtros.tipologias, filtros.empreendimentos, localGestorSel, handlers])
+  }, [filtros.tipologias, filtros.empreendimentos, localGestorSel, localTierSel, handlers])
 
   const estruturalBase = useMemo(() => {
     return dadosEstruturais.filter((r) => {
@@ -329,9 +429,10 @@ export function Dashboard({ data }) {
       if (filtros.gestores.length && !filtros.gestores.includes(r.gestor)) return false
       if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
       if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
+      if (tierEmpSet && !tierEmpSet.has(r.nome_empreendimento)) return false
       return true
     })
-  }, [dadosEstruturais, filtros.tipologias, filtros.gestores, filtros.clusters, filtros.empreendimentos])
+  }, [dadosEstruturais, filtros.tipologias, filtros.gestores, filtros.clusters, filtros.empreendimentos, tierEmpSet])
 
   // tipologiaRows NÃO filtra por gestor: o gráfico de tipologias sempre mostra todas as barras.
   // O realce visual é feito via gestorTipologias (dimming), não ocultando as demais.
@@ -340,9 +441,10 @@ export function Dashboard({ data }) {
       if (!r.competencia) return false
       if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
       if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
+      if (tierEmpSet && !tierEmpSet.has(r.nome_empreendimento)) return false
       return true
     })
-  }, [dadosEstruturais, filtros.clusters, filtros.empreendimentos])
+  }, [dadosEstruturais, filtros.clusters, filtros.empreendimentos, tierEmpSet])
 
   const gestorRows = useMemo(() => {
     return dadosEstruturais.filter((r) => {
@@ -350,9 +452,10 @@ export function Dashboard({ data }) {
       if (filtros.tipologias.length && !filtros.tipologias.includes(tipologiaOf(r))) return false
       if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
       if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
+      if (tierEmpSet && !tierEmpSet.has(r.nome_empreendimento)) return false
       return true
     })
-  }, [dadosEstruturais, filtros.tipologias, filtros.clusters, filtros.empreendimentos])
+  }, [dadosEstruturais, filtros.tipologias, filtros.clusters, filtros.empreendimentos, tierEmpSet])
 
   const snapshotTipologiaBase = useMemo(() => {
     if (!tipologiaRows.length) return []
@@ -388,15 +491,14 @@ export function Dashboard({ data }) {
 
   // mediaTipologia: % ponderada histórica = SUM/SUM por competencia, depois média dos meses
   const mediaTipologia = useMemo(() => {
-    const GRUPOS = ['Todos', 'Incorporação', 'Condomínio', 'Loteamento']
+    const GRUPOS = ['Todos', 'Incorporação', 'Urbanismo']
     const byCompGrupo = {}
     tipologiaRows.forEach((r) => {
       const c = r.competencia
       const t = normalizeText(tipologiaOf(r))
       const grupos = ['Todos']
       if (t.includes('incorporacao')) grupos.push('Incorporação')
-      if (t.includes('condominio'))   grupos.push('Condomínio')
-      if (t.includes('loteamento'))   grupos.push('Loteamento')
+      if (t.includes('urbanismo'))    grupos.push('Urbanismo')
       grupos.forEach((g) => {
         const k = `${g}||${c}`
         if (!byCompGrupo[k]) byCompGrupo[k] = { inadAcum: 0, venc: 0 }
@@ -420,27 +522,50 @@ export function Dashboard({ data }) {
     const seed = {
       Todos:        { label: 'Todos',        rows: [], cor: BRAND.blueDeep },
       'Incorporação': { label: 'Incorporação', rows: [], cor: BRAND.blueRoyal },
-      Condomínio:   { label: 'Condomínio',   rows: [], cor: BRAND.blueOcean },
-      Loteamento:   { label: 'Loteamento',   rows: [], cor: BRAND.aqua },
+      Urbanismo:    { label: 'Urbanismo',    rows: [], cor: BRAND.blueOcean },
     }
     snapshotTipologiaBase.forEach((r) => {
       const t = normalizeText(tipologiaOf(r))
       seed.Todos.rows.push(r)
       if (t.includes('incorporacao')) seed['Incorporação'].rows.push(r)
-      if (t.includes('condominio'))   seed.Condomínio.rows.push(r)
-      if (t.includes('loteamento'))   seed.Loteamento.rows.push(r)
+      if (t.includes('urbanismo'))    seed.Urbanismo.rows.push(r)
     })
     return Object.values(seed).map((s) => ({
       label:      s.label,
       cor:        s.cor,
       percentual: pctPondGrupo(s.rows),
       valor:      s.rows.reduce((sum, r) => sum + (r.inadimplencia_acumulada_valor ?? 0), 0),
-      media:      mediaTipologia[s.label] || 0,
+      meta:       T1_META_ACUM[s.label] ?? 3,
       ativo: gestorTipologias
         ? gestorTipologias.has(s.label)
         : s.label === 'Todos' ? filtros.tipologias.length === 0 : filtros.tipologias.includes(s.label),
     }))
   }, [snapshotTipologiaBase, mediaTipologia, filtros.tipologias, gestorTipologias])
+
+  // tierChartData: % acumulada ponderada e valor em aberto agrupados por tier do empreendimento
+  const tierChartData = useMemo(() => {
+    const TIERS = [
+      { tier: 'T1', label: 'T1 · Bom',     cor: '#047857' },
+      { tier: 'T2', label: 'T2 · Atenção', cor: '#b45309' },
+      { tier: 'T3', label: 'T3 · Crítico', cor: '#b91c1c' },
+    ]
+    const acc = {}
+    TIERS.forEach(({ tier }) => { acc[tier] = { inadAcum: 0, venc: 0 } })
+    snapshotTipologiaBase.forEach((r) => {
+      const t = parseTier(r.tier_empreendimento_acumulada) ?? worstTier(r.tier_empreendimento_mensal, r.tier_empreendimento_acumulada)
+      if (!t || !acc[t]) return
+      acc[t].inadAcum += r.inadimplencia_acumulada_valor ?? 0
+      acc[t].venc     += r.vencimento_acumulado_base     ?? 0
+    })
+    return TIERS.map(({ tier, label, cor }) => ({
+      label,
+      tier,
+      cor,
+      percentual: acc[tier].venc > 0 ? (acc[tier].inadAcum / acc[tier].venc) * 100 : 0,
+      valor:      acc[tier].inadAcum,
+      ativo:      localTierSel.length === 0 || localTierSel.includes(tier),
+    }))
+  }, [snapshotTipologiaBase, localTierSel])
 
   // gestorChartData: % ponderada do último comp (SUM/SUM) + média histórica SUM/SUM por gestor
   const gestorChartData = useMemo(() => {
@@ -452,15 +577,11 @@ export function Dashboard({ data }) {
       accGest[g].inadAcum += r.inadimplencia_acumulada_valor ?? 0
       accGest[g].venc     += r.vencimento_acumulado_base     ?? 0
     })
-    // Tier distribution: contagem de empreendimentos por tier no último competencia
+    // Tier do gestor: usa tier_gestor_acumulada (critério acumulado do portfólio do gestor)
   const tierByGest = {}
   snapshotGestorBase.forEach((r) => {
     const g = r.gestor || 'Sem gestor'
-    if (!tierByGest[g]) tierByGest[g] = { t1: 0, t2: 0, t3: 0 }
-    const t = calcTier(r)
-    if (t === 'T1') tierByGest[g].t1++
-    else if (t === 'T2') tierByGest[g].t2++
-    else tierByGest[g].t3++
+    if (!tierByGest[g]) tierByGest[g] = parseTier(r.tier_gestor_acumulada)
   })
 
   // Histórico: SUM/SUM por (gestor, competencia) → avg dos meses
@@ -481,14 +602,13 @@ export function Dashboard({ data }) {
 
     return Object.entries(accGest)
       .map(([gestor, d]) => {
-        const gT = tierByGest[gestor] || { t1: 0, t2: 0, t3: 0 }
         return {
           gestor,
           percentual: d.venc > 0 ? (d.inadAcum / d.venc) * 100 : null,
           valor:      d.inadAcum,
           media:      media(histMedia[gestor] || []),
           ativo:      localGestorSel.includes(gestor),
-          tier:       gT.t3 > 0 ? 'T3' : gT.t2 > 0 ? 'T2' : gT.t1 > 0 ? 'T1' : null,
+          tier:       tierByGest[gestor] ?? null,
         }
       })
       .sort((a, b) => (b.percentual ?? 0) - (a.percentual ?? 0))
@@ -529,10 +649,10 @@ export function Dashboard({ data }) {
         valor: ult?.inadimplencia_acumulada_valor ?? 0,
         tendencia: ult?.tendencia_mensal || '-',
         ranking: ult?.ranking_vertical_acumulada ?? null,
-        tier: calcTier(ult),
+        tier: parseTier(ult?.tier_empreendimento_acumulada) ?? worstTier(ult?.tier_empreendimento_acumulada, ult?.tier_empreendimento_acumulada),
       }
     })
-    return rows.sort((a, b) => {
+    const sorted = rows.sort((a, b) => {
       const valA = a[sortConfig.key]
       const valB = b[sortConfig.key]
       if (valA === valB) return 0
@@ -545,46 +665,158 @@ export function Dashboard({ data }) {
       }
       return sortConfig.direction === 'asc' ? valA - valB : valB - valA
     })
-  }, [empreendimentosTableBase, sortConfig])
+    return localTierSel.length ? sorted.filter(r => localTierSel.includes(r.tier)) : sorted
+  }, [empreendimentosTableBase, sortConfig, localTierSel])
 
-  // Mantém CAGR de vencimento pela base mensal (carteira)
-  const baseCagr = useMemo(() => {
-    return (dadosBrutos || []).filter((r) => {
-      if (!r?.competencia) return false
-      if (filtros.tipologias.length && !filtros.tipologias.includes(r.tipologia)) return false
-      if (filtros.gestores.length && !filtros.gestores.includes(r.gestor)) return false
-      if (filtros.clusters.length && !filtros.clusters.includes(r.cluster)) return false
-      if (filtros.empreendimentos.length && !filtros.empreendimentos.includes(r.nome_empreendimento)) return false
-      return true
-    })
-  }, [dadosBrutos, filtros.tipologias, filtros.gestores, filtros.clusters, filtros.empreendimentos])
 
-  const cagrRows = useMemo(() => {
-    const years = [2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030]
+  // ── Evolução mensal/trimestral da inadimplência acumulada ─────────────────
+  const evolucaoChartData = useMemo(() => {
+    // 1. Agrega por competência (YYYY-MM)
     const byComp = {}
-    baseCagr.forEach((r) => {
-      if (!byComp[r.competencia]) byComp[r.competencia] = 0
-      byComp[r.competencia] += r.vencimento_acumulado || 0
+    estruturalBase.forEach((r) => {
+      const comp = (r.competencia || '').slice(0, 7)
+      if (comp.length < 7) return
+      if (!byComp[comp]) byComp[comp] = { valor: 0, base: 0 }
+      byComp[comp].valor += r.inadimplencia_acumulada_valor ?? 0
+      byComp[comp].base  += r.vencimento_acumulado_base     ?? 0
     })
-    const comps = Object.keys(byComp).sort()
-    const yearToValue = {}
-    years.forEach((y) => {
-      const compsAno = comps.filter((c) => Number(c.slice(0, 4)) === y)
-      yearToValue[y] = compsAno.length ? byComp[compsAno[compsAno.length - 1]] : null
+
+    // Lookup completo (todos os meses, incluindo anteriores a fev/24) para servir o YoY
+    const yoyMensal = Object.fromEntries(
+      Object.entries(byComp).map(([comp, d]) => [
+        comp,
+        { pct: d.base > 0 ? (d.valor / d.base) * 100 : null, valor: d.valor },
+      ])
+    )
+    // Trimestral histórico completo para YoY no modo trimestral
+    const yoyTrimestral = {}
+    Object.entries(byComp).forEach(([comp, d]) => {
+      const [year, mon] = comp.split('-').map(Number)
+      const key = `${year}-Q${Math.ceil(mon / 3)}`
+      if (!yoyTrimestral[key]) yoyTrimestral[key] = { valor: 0, base: 0 }
+      yoyTrimestral[key].valor += d.valor
+      yoyTrimestral[key].base  += d.base
     })
-    const rows = years.map((year) => ({ year, valor: yearToValue[year] }))
-    const pontos = rows.map((r, i) => ({ i, v: r.valor })).filter((p) => p.v != null)
-    if (pontos.length < 2) return rows.map((r) => ({ ...r, tendencia_valor: r.valor }))
-    const n = pontos.length
-    const sumX = pontos.reduce((s, p) => s + p.i, 0)
-    const sumY = pontos.reduce((s, p) => s + p.v, 0)
-    const sumXY = pontos.reduce((s, p) => s + p.i * p.v, 0)
-    const sumXX = pontos.reduce((s, p) => s + p.i * p.i, 0)
-    const den = n * sumXX - sumX * sumX
-    const b = den === 0 ? 0 : (n * sumXY - sumX * sumY) / den
-    const a = (sumY - b * sumX) / n
-    return rows.map((r, i) => ({ ...r, tendencia_valor: a + b * i }))
-  }, [baseCagr])
+    Object.keys(yoyTrimestral).forEach((k) => {
+      const d = yoyTrimestral[k]
+      yoyTrimestral[k].pct = d.base > 0 ? (d.valor / d.base) * 100 : null
+    })
+
+    // Exibe apenas a partir de fev/24
+    const mesesRaw = Object.entries(byComp)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .filter(([comp]) => comp >= '2024-02')
+      .map(([comp, d]) => ({
+        comp,
+        valor: d.valor,
+        base:  d.base,
+        pct:   d.base > 0 ? (d.valor / d.base) * 100 : null,
+      }))
+
+    // 2. Mensal ou trimestral
+    let periodos
+    if (periodoEvolucao === 'mensal') {
+      periodos = mesesRaw.map((m) => ({ ...m, label: labelMesPeriodo(m.comp) }))
+    } else {
+      const byQ = {}
+      mesesRaw.forEach((m) => {
+        const [year, mon] = m.comp.split('-').map(Number)
+        const q   = Math.ceil(mon / 3)
+        const key = `${year}-Q${q}`
+        if (!byQ[key]) byQ[key] = { valor: 0, base: 0 }
+        byQ[key].valor += m.valor
+        byQ[key].base  += m.base
+      })
+      periodos = Object.entries(byQ)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, d]) => ({
+          comp:  key,
+          label: labelTrimestre(key),
+          valor: d.valor,
+          base:  d.base,
+          pct:   d.base > 0 ? (d.valor / d.base) * 100 : null,
+        }))
+    }
+
+    // 3. Lookup dos períodos visíveis (para projeção)
+    const compToPct = Object.fromEntries(periodos.map((p) => [p.comp, p.pct]))
+
+    const periodoComYoY = periodos.map((p) => {
+      const yoyComp = periodoEvolucao === 'mensal'
+        ? (() => { const [y, m] = p.comp.split('-'); return `${Number(y) - 1}-${m}` })()
+        : (() => { const [y, q] = p.comp.split('-Q'); return `${Number(y) - 1}-Q${q}` })()
+      // usa os mapas históricos completos (incluem dados anteriores a fev/24)
+      const yoySrc = periodoEvolucao === 'mensal' ? yoyMensal[yoyComp] : yoyTrimestral[yoyComp]
+      return {
+        ...p,
+        valorYoY: yoySrc?.valor ?? null,
+        pctYoY:   yoySrc?.pct   ?? null,
+      }
+    })
+
+    // 4. Projeção linear (6 meses / 2 trimestres) sobre janela dos últimos 12 períodos
+    const nProj    = periodoEvolucao === 'mensal' ? 6 : 2
+    const historicos = periodoComYoY.filter((p) => p.pct != null)
+    const janela   = historicos.slice(-12)
+    let projecoes  = []
+
+    if (janela.length >= 3) {
+      const pcts  = janela.map((p) => p.pct)
+      const n     = pcts.length
+      const sumX  = pcts.reduce((s, _, i) => s + i, 0)
+      const sumY  = pcts.reduce((s, v) => s + v, 0)
+      const sumXY = pcts.reduce((s, v, i) => s + i * v, 0)
+      const sumXX = pcts.reduce((s, _, i) => s + i * i, 0)
+      const den   = n * sumXX - sumX * sumX
+      const slope = den === 0 ? 0 : (n * sumXY - sumX * sumY) / den
+      const intercept = (sumY - slope * sumX) / n
+
+      const lastComp = historicos[historicos.length - 1].comp
+
+      for (let i = 1; i <= nProj; i++) {
+        const projPct  = Math.max(0, intercept + slope * (n - 1 + i))
+        const projComp = periodoEvolucao === 'mensal'
+          ? addMeses(lastComp, i)
+          : addTrimestres(lastComp, i)
+        const projLabel = periodoEvolucao === 'mensal'
+          ? `${labelMesPeriodo(projComp)} ▸`
+          : `${labelTrimestre(projComp)} ▸`
+
+        // referência YoY para o período projetado
+        const yoyProjComp = periodoEvolucao === 'mensal'
+          ? (() => { const [y, m] = projComp.split('-'); return `${Number(y) - 1}-${m}` })()
+          : (() => { const [y, q] = projComp.split('-Q'); return `${Number(y) - 1}-Q${q}` })()
+
+        projecoes.push({
+          comp:        projComp,
+          label:       projLabel,
+          valor:       null,
+          valorYoY:    null,
+          pctHistorico: null,
+          pctProjetado: projPct,
+          pctYoY:      compToPct[yoyProjComp] ?? null,
+          projetado:   true,
+        })
+      }
+    }
+
+    // 5. Separa linha histórica de projetada (duas series para estilo diferente)
+    const lastHistIdx = periodoComYoY.length - 1
+    const dados = periodoComYoY.map((p, i) => ({
+      ...p,
+      pctHistorico: p.pct,
+      // ancora a linha de projeção no último ponto histórico para conectar
+      pctProjetado: i === lastHistIdx ? p.pct : null,
+      projetado:    false,
+    }))
+
+    return [...dados, ...projecoes]
+  }, [estruturalBase, periodoEvolucao])
+
+  const primeiroProjetado = useMemo(() => {
+    const idx = evolucaoChartData.findIndex((d) => d.projetado)
+    return idx >= 0 ? evolucaoChartData[idx].label : null
+  }, [evolucaoChartData])
 
   const handleTipologiaClick = (row) => {
     if (!row) return
@@ -604,11 +836,64 @@ export function Dashboard({ data }) {
     handlers.toggleGestor(row.gestor, multi)
   }
 
+  const handleTierClick = (entry) => {
+    if (!entry?.tier) return
+    const multi = ctrlRef.current
+    setLocalTierSel(prev => {
+      if (!multi) return prev.length === 1 && prev[0] === entry.tier ? [] : [entry.tier]
+      return prev.includes(entry.tier) ? prev.filter(t => t !== entry.tier) : [...prev, entry.tier]
+    })
+  }
+
   const handleSort = (key) => {
     setSortConfig((prev) => ({
       key,
       direction: prev.key === key && prev.direction === 'desc' ? 'asc' : 'desc',
     }))
+  }
+
+  const gerarAnalise = async () => {
+    setAnaliseLoading(true)
+    setAnalise(null)
+    setAnaliseMinimized(false)
+    const tierCounts = { T1: 0, T2: 0, T3: 0 }
+    empreendimentosRows.forEach((r) => { if (r.tier) tierCounts[r.tier] = (tierCounts[r.tier] || 0) + 1 })
+    const totalInadimplValor = empreendimentosRows.reduce((s, r) => s + (r.valor || 0), 0)
+    const payload = {
+      filtros: {
+        tipologia:      filtros.tipologias[0]     ?? null,
+        gestor:         filtros.gestores[0]        ?? null,
+        cluster:        filtros.clusters[0]        ?? null,
+        empreendimento: filtros.empreendimentos[0] ?? null,
+      },
+      metricas: {
+        inadimplencia_acumulada_pct: metricas?.inadimplenciaAcumulada ?? 0,
+        total_inadimplencia_valor:   totalInadimplValor,
+      },
+      tiers: tierCounts,
+      gestores: gestorChartData.map((g) => ({ gestor: g.gestor, percentual: g.percentual })),
+      empreendimentos: empreendimentosRows.map((r) => ({
+        nome:   r.nome,
+        tier:   r.tier,
+        atual:  r.atual,
+        gestor: r.gestor,
+      })),
+      total_empreendimentos: empreendimentosRows.length,
+      meta_acum_pct: 3.0,
+    }
+    try {
+      const res = await fetch('/api/dashboard/analise', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = await res.json()
+      setAnalise(data)
+    } catch {
+      setAnalise({ texto: 'Erro ao gerar análise. Verifique a conexão com o backend.', fonte: 'erro', positivos: [], negativos: [] })
+    } finally {
+      setAnaliseLoading(false)
+    }
   }
 
   return (
@@ -620,47 +905,224 @@ export function Dashboard({ data }) {
               <h1 className="text-[22px] font-bold m-0 mb-1 text-slate-900 tracking-tight">Resumo Carteira</h1>
               <p className="text-slate-500 text-[13px] m-0">Visão executiva da carteira e inadimplência</p>
             </div>
-            {metricas?.competenciaUltimo && (
-              <div className="px-4 py-2 bg-slate-100 rounded-lg border border-slate-200 text-right shrink-0">
-                <div className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.6px]">Fechamento</div>
-                <div className="text-slate-900 text-lg font-extrabold tracking-tight">{formatarData(metricas.competenciaUltimo)}</div>
-              </div>
-            )}
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                onClick={gerarAnalise}
+                disabled={analiseLoading}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[#1A3EB5] text-white hover:bg-[#002055] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm cursor-pointer"
+              >
+                {analiseLoading ? (
+                  <>
+                    <span className="inline-block w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Analisando...
+                  </>
+                ) : (
+                  '✦ Gerar análise'
+                )}
+              </button>
+              {metricas?.competenciaUltimo && (
+                <div className="px-4 py-2 bg-slate-100 rounded-lg border border-slate-200 text-right">
+                  <div className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.6px]">Fechamento</div>
+                  <div className="text-slate-900 text-lg font-extrabold tracking-tight">{formatarData(metricas.competenciaUltimo)}</div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
         <SectionLabel label="Indicadores Estruturais" />
-        <MetricCards metricas={metricas} />
+        <div ref={sentinelRef} className="h-px" />
+        <div className={clsx(
+          'transition-shadow',
+          cardsSticky && 'sticky top-0 z-40 bg-white/95 backdrop-blur-sm shadow-md -mx-8 px-8 pt-3 pb-1'
+        )}>
+          <MetricCards metricas={metricas} compact={cardsSticky} />
+        </div>
+
+        {analise && (
+          <div className={clsx(
+            'mt-4 rounded-xl border shadow-sm overflow-hidden',
+            analise.fonte === 'erro' ? 'border-red-200' : 'border-[#B8CCF1]'
+          )}>
+            {/* ── Cabeçalho + texto executivo ── */}
+            <div className={clsx(
+              'px-5 pt-4',
+              analiseMinimized ? 'pb-4' : 'pb-4',
+              analise.fonte === 'erro' ? 'bg-red-50' : 'bg-gradient-to-r from-[#EFF6FF] to-white'
+            )}>
+              <div className="flex items-center gap-2 mb-2">
+                <span className="text-base select-none">
+                  {analise.fonte === 'claude' ? '🤖' : analise.fonte === 'erro' ? '⚠️' : '✦'}
+                </span>
+                <span className="text-[9px] font-bold uppercase tracking-[0.6px] text-slate-400">
+                  {analise.fonte === 'claude' ? 'Análise IA · Claude' : analise.fonte === 'erro' ? 'Erro' : 'Diagnóstico automático'}
+                </span>
+              </div>
+              {!analiseMinimized && (
+                <p className="text-[13px] text-slate-700 leading-relaxed m-0">{analise.texto}</p>
+              )}
+            </div>
+
+            {/* ── Dois blocos: positivos | negativos — compactos, sem esticar ── */}
+            {!analiseMinimized && analise.fonte !== 'erro' && (
+              <div className="flex items-start gap-8 px-5 py-4 bg-white border-t border-slate-200">
+
+                {/* Bloco T1 — situação favorável */}
+                <div className="shrink-0">
+                  <p className="text-[9px] font-bold uppercase tracking-[0.6px] text-emerald-600 m-0 mb-2">
+                    ✓ Situação favorável · T1
+                  </p>
+                  {(analise.positivos || []).length === 0 ? (
+                    <p className="text-[11px] text-slate-400 m-0">Nenhum empreendimento em T1</p>
+                  ) : (
+                    <table className="border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-100">
+                          <th className="text-left text-[9px] font-bold text-slate-400 uppercase tracking-[0.4px] pb-1 pr-4">Empreendimento</th>
+                          <th className="text-right text-[9px] font-bold text-slate-400 uppercase tracking-[0.4px] pb-1">Inadimp. Acum.</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(analise.positivos || []).slice(0, 7).map((e) => (
+                          <tr key={e.nome}>
+                            <td className="text-[11px] text-slate-600 pr-4 py-[3px] whitespace-nowrap">{e.nome}</td>
+                            <td className="text-[11px] font-semibold text-emerald-600 tabular-nums text-right py-[3px]">
+                              {e.atual != null ? e.atual.toFixed(1) + '%' : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  {(analise.positivos || []).length > 7 && (
+                    <p className="text-[10px] text-slate-400 mt-1.5 m-0">+ {analise.positivos.length - 7} outros</p>
+                  )}
+                </div>
+
+                {/* Separador vertical */}
+                <div className="w-px self-stretch bg-slate-200 shrink-0" />
+
+                {/* Bloco T2/T3 — requer atenção */}
+                <div className="shrink-0">
+                  <p className="text-[9px] font-bold uppercase tracking-[0.6px] text-red-500 m-0 mb-2">
+                    ⚠ Requer atenção · T2 / T3
+                  </p>
+                  {(analise.negativos || []).length === 0 ? (
+                    <p className="text-[11px] text-slate-400 m-0">Nenhum empreendimento em T2 ou T3</p>
+                  ) : (
+                    <table className="border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-100">
+                          <th className="text-left text-[9px] font-bold text-slate-400 uppercase tracking-[0.4px] pb-1 pr-4">Empreendimento</th>
+                          <th className="text-right text-[9px] font-bold text-slate-400 uppercase tracking-[0.4px] pb-1 pr-3">Inadimp. Acum.</th>
+                          <th className="text-center text-[9px] font-bold text-slate-400 uppercase tracking-[0.4px] pb-1">Tier</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(analise.negativos || []).slice(0, 7).map((e) => (
+                          <tr key={e.nome}>
+                            <td className="text-[11px] text-slate-600 pr-4 py-[3px] whitespace-nowrap">{e.nome}</td>
+                            <td className={clsx(
+                              'text-[11px] font-semibold tabular-nums text-right pr-3 py-[3px]',
+                              e.tier === 'T3' ? 'text-red-600' : 'text-amber-600'
+                            )}>
+                              {e.atual != null ? e.atual.toFixed(1) + '%' : '—'}
+                            </td>
+                            <td className={clsx(
+                              'text-[9px] font-bold text-center py-[3px] whitespace-nowrap',
+                              e.tier === 'T3' ? 'text-red-500' : 'text-amber-500'
+                            )}>
+                              {e.tier}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  {(analise.negativos || []).length > 7 && (
+                    <p className="text-[10px] text-slate-400 mt-1.5 m-0">+ {analise.negativos.length - 7} outros</p>
+                  )}
+                </div>
+
+              </div>
+            )}
+
+            {/* ── Rodapé: botão minimizar/expandir ── */}
+            <button
+              onClick={() => setAnaliseMinimized(v => !v)}
+              className="w-full flex items-center justify-center gap-1.5 py-1.5 border-t border-slate-200 bg-white hover:bg-slate-50 cursor-pointer transition-colors text-slate-400 hover:text-slate-600"
+              title={analiseMinimized ? 'Expandir' : 'Minimizar'}
+            >
+              <svg width="12" height="12" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+                {analiseMinimized
+                  ? <path d="M2 4.5L7 9.5L12 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                  : <path d="M2 9.5L7 4.5L12 9.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                }
+              </svg>
+            </button>
+          </div>
+        )}
 
         <SectionLabel label="Diagnóstico de Inadimplência (tb_ranking_inadimplencia)" />
         <div className="grid gap-4" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)' }}>
-          <div className="bg-gradient-to-b from-white to-[#F6FAFF] border border-slate-200 rounded-xl p-4 shadow-sm">
-            <div className="flex items-center justify-between mb-3">
-              <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Inadimplência atual por tipologia</p>
-              <span className="text-[10px] text-slate-400">Clique para filtrar · Ctrl para múltiplos</span>
+
+          {/* ── Coluna esquerda: tipologia + tier empilhados ─────────────── */}
+          <div className="flex flex-col gap-4">
+
+            <div className="bg-gradient-to-b from-white to-[#F6FAFF] border border-slate-200 rounded-xl p-4 shadow-sm">
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Inadimplência atual por tipologia</p>
+                <span className="text-[10px] text-slate-400">Clique para filtrar · Ctrl para múltiplos</span>
+              </div>
+              <div className="h-[200px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={tipologiaChartData} margin={{ top: 10, right: 10, left: 8, bottom: 4 }}>
+                    <CartesianGrid stroke={BRAND.grid} strokeDasharray="2 4" vertical={false} />
+                    <XAxis dataKey="label" tick={{ fill: BRAND.text, fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
+                    <YAxis hide />
+                    <Tooltip formatter={(v) => [formatarPercentual(v), 'Inadimplência atual']} contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }} />
+                    <Bar dataKey="percentual" radius={[7, 7, 0, 0]} isAnimationActive={false} onClick={handleTipologiaClick} cursor="pointer" shape={<TipologiaBarShape />}>
+                      <LabelList dataKey="percentual" position="top" fill={BRAND.text} fontSize={11} fontWeight={700} formatter={(v) => formatarPercentual(v)} />
+                      <LabelList dataKey="valor" content={(p) => <PillLabel {...p} />} />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
             </div>
-            <div className="h-[320px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={tipologiaChartData} margin={{ top: 10, right: 10, left: 8, bottom: 4 }}>
-                  <CartesianGrid stroke={BRAND.grid} strokeDasharray="2 4" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fill: BRAND.text, fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
-                  <YAxis hide />
-                  <Tooltip formatter={(v) => [formatarPercentual(v), 'Inadimplência atual']} contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }} />
-                  <Bar dataKey="percentual" radius={[7, 7, 0, 0]} isAnimationActive={false} onClick={handleTipologiaClick} cursor="pointer" shape={<TipologiaBarShape />}>
-                    <LabelList dataKey="percentual" position="top" fill={BRAND.text} fontSize={11} fontWeight={700} formatter={(v) => formatarPercentual(v)} />
-                    <LabelList dataKey="valor" position="insideBottom" fill="#ffffff" fontSize={10} fontWeight={700} formatter={(v) => fmtAbrev(v)} />
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+
+            <div className="bg-gradient-to-b from-white to-[#F6FAFF] border border-slate-200 rounded-xl p-4 shadow-sm">
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Inadimplência acumulada por tier</p>
+                <span className="text-[10px] text-slate-400">Clique para filtrar · Ctrl para múltiplos</span>
+              </div>
+              <div className="h-[170px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={tierChartData} margin={{ top: 10, right: 10, left: 8, bottom: 4 }}>
+                    <CartesianGrid stroke={BRAND.grid} strokeDasharray="2 4" vertical={false} />
+                    <XAxis dataKey="label" tick={{ fill: BRAND.text, fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
+                    <YAxis hide />
+                    <Tooltip formatter={(v) => [formatarPercentual(v), 'Inadimplência acumulada']} contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }} />
+                    <Bar dataKey="percentual" radius={[7, 7, 0, 0]} isAnimationActive={false} onClick={handleTierClick} cursor="pointer">
+                      {tierChartData.map((entry) => (
+                        <Cell key={entry.tier} fill={entry.cor} fillOpacity={entry.ativo ? 0.9 : 0.3} />
+                      ))}
+                      <LabelList dataKey="percentual" position="top" fill={BRAND.text} fontSize={11} fontWeight={700} formatter={(v) => formatarPercentual(v)} />
+                      <LabelList dataKey="valor" content={(p) => <PillLabel {...p} />} />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
             </div>
+
           </div>
 
-          <div className="bg-gradient-to-b from-white to-[#F6FAFF] border border-slate-200 rounded-xl p-4 shadow-sm">
+          {/* ── Coluna direita: gestores ─────────────────────────────────── */}
+          <div className="bg-gradient-to-b from-white to-[#F6FAFF] border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col">
             <div className="flex items-center justify-between mb-3">
               <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Gestores por inadimplência atual</p>
               <span className="text-[10px] text-slate-400">Clique para filtrar tabela · Ctrl para múltiplos</span>
             </div>
-            <div className="h-[320px]">
+            <div className="flex-1 min-h-0">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={gestorChartData} layout="vertical" margin={{ top: 10, right: 36, left: 8, bottom: 4 }}>
                   <CartesianGrid stroke={BRAND.grid} strokeDasharray="2 4" horizontal={false} />
@@ -669,16 +1131,18 @@ export function Dashboard({ data }) {
                   <Tooltip formatter={(v) => [formatarPercentual(v), 'Inadimplência atual']} contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }} />
                   <Bar dataKey="percentual" radius={[0, 7, 7, 0]} isAnimationActive={false} onClick={handleGestorClick} cursor="pointer" shape={<GestorBarShape />}>
                     <LabelList dataKey="percentual" position="right" fill={BRAND.text} fontSize={11} fontWeight={700} formatter={(v) => formatarPercentual(v)} />
-                    <LabelList dataKey="valor" position="insideRight" fill="#ffffff" fontSize={10} fontWeight={700} formatter={(v) => fmtAbrev(v)} />
+                    <LabelList dataKey="valor" content={(p) => <PillLabel {...p} horizontal />} />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
-            <TierExplanation />
           </div>
+
         </div>
 
-        <div className="mt-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <TierExplanation />
+
+        <div className="mt-3 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
           <div className="flex items-center justify-between mb-3">
             <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">Empreendimentos no filtro atual (tb_ranking_inadimplencia)</p>
             <div className="flex items-center gap-2">
@@ -708,7 +1172,7 @@ export function Dashboard({ data }) {
                     <div className="flex items-center">Empreendimento<ColInfo tip={"Nome do empreendimento.\nColuna BD: nome_empreendimento"} /><SortIndicator currentSort={sortConfig} columnKey="nome" /></div>
                   </th>
                   <th className="group text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('tipologia')}>
-                    <div className="flex items-center">Tipologia<ColInfo tip={"Vertical do produto (Incorporação, Condomínio, Loteamento).\nColuna BD: vertical"} /><SortIndicator currentSort={sortConfig} columnKey="tipologia" /></div>
+                    <div className="flex items-center">Tipologia<ColInfo tip={"Vertical do produto (Incorporação, Urbanismo).\nColuna BD: vertical"} /><SortIndicator currentSort={sortConfig} columnKey="tipologia" /></div>
                   </th>
                   <th className="group text-left px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('gestor')}>
                     <div className="flex items-center">Gestor<ColInfo tip={"Gestor responsável pelo empreendimento.\nColuna BD: gestor"} /><SortIndicator currentSort={sortConfig} columnKey="gestor" /></div>
@@ -725,11 +1189,8 @@ export function Dashboard({ data }) {
                   <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('tendencia')}>
                     <div className="flex items-center justify-end">Tendência<ColInfo tip={"Compara U6M vs U12M da inadimplência mensal.\nColuna BD: tendencia_mensal"} /><SortIndicator currentSort={sortConfig} columnKey="tendencia" /></div>
                   </th>
-                  <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('ranking')}>
-                    <div className="flex items-center justify-end">Ranking<ColInfo tip={"Posição entre empreendimentos da mesma vertical.\nColuna BD: ranking_vertical_acumulada"} /><SortIndicator currentSort={sortConfig} columnKey="ranking" /></div>
-                  </th>
                   <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('tier')}>
-                    <div className="flex items-center justify-end">Tier<ColInfo tip={"Incorporação — Mensal: ≤15% T1 · ≤20% T2 · >20% T3 | Acum.: ≤3% T1 · ≤4,5% T2 · >4,5% T3\nLot./Cond. — Mensal: ≤20% T1 · ≤25% T2 · >25% T3 | Acum.: ≤5% T1 · ≤7,5% T2 · >7,5% T3\nPior dos dois critérios prevalece."} /><SortIndicator currentSort={sortConfig} columnKey="tier" /></div>
+                    <div className="flex items-center justify-end">Tier Empreendimento<ColInfo tip={"Acumulada (igual para ambas): ≤3% T1 · ≤5% T2 · >5% T3\nIncorporação — Mensal: ≤15% T1 · ≤20% T2 · >20% T3\nUrbanismo — Mensal: ≤20% T1 · ≤25% T2 · >25% T3\nPior dos dois critérios prevalece.\nColuna BD: tier_empreendimento"} /><SortIndicator currentSort={sortConfig} columnKey="tier" /></div>
                   </th>
                 </tr>
               </thead>
@@ -761,7 +1222,6 @@ export function Dashboard({ data }) {
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{formatarPercentual(row.atual)}</td>
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{formatarMoeda(row.valor)}</td>
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{row.tendencia}</td>
-                    <td className="px-3 py-2 text-[12px] text-right font-semibold text-slate-700">{row.ranking ?? '-'}</td>
                     <td className="px-3 py-2 text-right"><TierBadge tier={row.tier} /></td>
                   </tr>
                   )
@@ -772,27 +1232,133 @@ export function Dashboard({ data }) {
         </div>
 
         <div className="mt-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">CAGR do vencimento acumulado (2023 a 2030)</p>
-            <span className="text-[10px] text-slate-400">Barras anuais + tendência</span>
+          {/* ── Cabeçalho ── */}
+          <div className="flex items-start justify-between mb-1 gap-4">
+            <div className="min-w-0">
+              <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">
+                Evolução da inadimplência acumulada
+              </p>
+              {/* Legenda visual */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5">
+                <span className="flex items-center gap-1.5 text-[10px] text-slate-700 font-medium">
+                  <svg width="20" height="8" viewBox="0 0 20 8" style={{ display: 'block' }}>
+                    <line x1="0" y1="4" x2="20" y2="4" stroke="#002055" strokeWidth="2.2" />
+                  </svg>
+                  % Inadimp. atual
+                </span>
+                <span className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                  <svg width="20" height="8" viewBox="0 0 20 8" style={{ display: 'block' }}>
+                    <line x1="0" y1="4" x2="20" y2="4" stroke="#94A3B8" strokeWidth="1.5" strokeDasharray="3 3" />
+                  </svg>
+                  % Ano anterior
+                </span>
+                <span className="flex items-center gap-1.5 text-[10px] text-[#6366f1] font-medium">
+                  <svg width="20" height="8" viewBox="0 0 20 8" style={{ display: 'block' }}>
+                    <line x1="0" y1="4" x2="20" y2="4" stroke="#6366f1" strokeWidth="1.8" strokeDasharray="5 3" />
+                  </svg>
+                  Projeção 6m
+                </span>
+                <span className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                  <span className="inline-block w-2.5 h-3 rounded-[2px]" style={{ background: '#1A6EE8', opacity: 0.85 }} />
+                  R$ atual
+                </span>
+                <span className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                  <span className="inline-block w-2.5 h-3 rounded-[2px] bg-slate-300" />
+                  R$ ano ant.
+                </span>
+              </div>
+            </div>
+            {/* Toggle mensal / trimestral */}
+            <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden shrink-0 mt-0.5">
+              {['mensal', 'trimestral'].map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setPeriodoEvolucao(p)}
+                  className={clsx(
+                    'px-3 py-1 text-[10px] font-semibold transition-colors cursor-pointer border-none',
+                    periodoEvolucao === p
+                      ? 'bg-[#1A3EB5] text-white'
+                      : 'bg-white text-slate-500 hover:bg-slate-50'
+                  )}
+                >
+                  {p === 'mensal' ? 'Mensal' : 'Trimestral'}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="h-[300px]">
+
+          <div className="h-[300px] mt-3">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={cagrRows} margin={{ top: 10, right: 12, left: 8, bottom: 8 }}>
+              <ComposedChart data={evolucaoChartData} margin={{ top: 10, right: 52, left: 8, bottom: 8 }}>
                 <CartesianGrid stroke={BRAND.grid} strokeDasharray="2 4" vertical={false} />
-                <XAxis dataKey="year" tick={{ fill: BRAND.text, fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
-                <YAxis hide />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: BRAND.text, fontSize: 10 }}
+                  axisLine={false} tickLine={false}
+                  interval="preserveStartEnd"
+                />
+                {/* Eixo Y esquerdo: valor R$ (oculto, escala das barras) */}
+                <YAxis yAxisId="valor" hide />
+                {/* Eixo Y direito: % */}
+                <YAxis
+                  yAxisId="pct"
+                  orientation="right"
+                  tick={{ fill: BRAND.text, fontSize: 10 }}
+                  axisLine={false} tickLine={false}
+                  tickFormatter={(v) => `${v.toFixed(1)}%`}
+                  width={44}
+                />
                 <Tooltip
                   formatter={(value, name) => {
-                    if (name === 'tendencia_valor') return [formatarMoeda(value), 'Tendência']
-                    if (name === 'valor') return [formatarMoeda(value), 'Vencimento acumulado']
+                    if (name === 'valorYoY')      return [formatarMoeda(value),    'Em aberto (ano ant.)']
+                    if (name === 'valor')          return [formatarMoeda(value),    'Em aberto']
+                    if (name === 'pctYoY')         return [formatarPercentual(value), '% acum. (ano ant.)']
+                    if (name === 'pctHistorico')   return [formatarPercentual(value), '% acum. atual']
+                    if (name === 'pctProjetado')   return [formatarPercentual(value), '% acum. (projeção)']
                     return [value, name]
                   }}
-                  labelFormatter={(label) => `Ano ${label}`}
-                  contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1' }}
+                  contentStyle={{ borderRadius: 10, borderColor: '#B8CCF1', fontSize: 11 }}
                 />
-                <Bar dataKey="valor" name="valor" fill={BRAND.blueOcean} radius={[6, 6, 0, 0]} maxBarSize={48} />
-                <Line type="monotone" dataKey="tendencia_valor" name="tendencia_valor" stroke={BRAND.blueDeep} strokeWidth={1.4} strokeDasharray="4 4" dot={false} activeDot={false} />
+
+                {/* Linha de referência separando histórico de projeção */}
+                {primeiroProjetado && (
+                  <ReferenceLine
+                    yAxisId="pct"
+                    x={primeiroProjetado}
+                    stroke="#6366f1"
+                    strokeDasharray="3 3"
+                    strokeWidth={1}
+                    label={{ value: 'Projeção', position: 'insideTopLeft', fontSize: 9, fill: '#6366f1' }}
+                  />
+                )}
+
+                {/* Barras YoY (cinza claro, atrás) */}
+                <Bar yAxisId="valor" dataKey="valorYoY" name="valorYoY" fill="#CBD5E1" radius={[3, 3, 0, 0]} maxBarSize={16} />
+                {/* Barras atual (azul, na frente) */}
+                <Bar yAxisId="valor" dataKey="valor" name="valor" radius={[3, 3, 0, 0]} maxBarSize={16}>
+                  {evolucaoChartData.map((entry, idx) => (
+                    <Cell key={idx} fill={entry.projetado ? 'transparent' : BRAND.blueOcean} fillOpacity={0.85} />
+                  ))}
+                </Bar>
+
+                {/* Linha % ano anterior (cinza tracejado) */}
+                <Line
+                  yAxisId="pct" type="monotone" dataKey="pctYoY" name="pctYoY"
+                  stroke="#94A3B8" strokeWidth={1.2} strokeDasharray="3 3"
+                  dot={false} activeDot={false} connectNulls
+                />
+                {/* Linha % histórica (azul sólido) */}
+                <Line
+                  yAxisId="pct" type="monotone" dataKey="pctHistorico" name="pctHistorico"
+                  stroke={BRAND.blueDeep} strokeWidth={2}
+                  dot={false} activeDot={{ r: 3 }} connectNulls
+                />
+                {/* Linha % projetada (roxo tracejado) */}
+                <Line
+                  yAxisId="pct" type="monotone" dataKey="pctProjetado" name="pctProjetado"
+                  stroke="#6366f1" strokeWidth={1.8} strokeDasharray="5 3"
+                  dot={false} activeDot={{ r: 3 }} connectNulls
+                />
               </ComposedChart>
             </ResponsiveContainer>
           </div>

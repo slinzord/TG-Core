@@ -15,6 +15,8 @@ export function useDashboardData() {
   const [gestoresSel,        setGestoresSel]        = useState([])
   const [clustersSel,        setClustersSel]        = useState([])
   const [empreendimentosSel, setEmpreendimentosSel] = useState([])
+  // Tier filter — set externally from Dashboard when user clicks a tier bar
+  const [tierEmpsSel,        setTierEmpsSel]        = useState([])
 
   // ── Filtro de período (só afeta a tabela) — array para multi-select ──────
   const [periodos, setPeriodos] = useState(['todos'])
@@ -96,6 +98,7 @@ export function useDashboardData() {
       toggleGestor:         makeToggle(setGestoresSel),
       toggleCluster:        makeToggle(setClustersSel),
       toggleEmpreendimento: makeToggle(setEmpreendimentosSel),
+      setTierEmps:          setTierEmpsSel,
       togglePeriodo,
       setCustomRange,
       limparFiltros: () => {
@@ -120,9 +123,10 @@ export function useDashboardData() {
       if (gestoresSel.length        && !gestoresSel.includes(row.gestor))                  return false
       if (clustersSel.length        && !clustersSel.includes(row.cluster))                 return false
       if (empreendimentosSel.length && !empreendimentosSel.includes(row.nome_empreendimento)) return false
+      if (tierEmpsSel.length        && !tierEmpsSel.includes(row.nome_empreendimento))     return false
       return true
     })
-  }, [dadosEstruturaisBrutos, tipologiasSel, gestoresSel, clustersSel, empreendimentosSel])
+  }, [dadosEstruturaisBrutos, tipologiasSel, gestoresSel, clustersSel, empreendimentosSel, tierEmpsSel])
 
   // ── Filtragem client-side por dimensão ───────────────────────────────────
   const dadosFiltrados = useMemo(() => {
@@ -131,9 +135,10 @@ export function useDashboardData() {
       if (gestoresSel.length        && !gestoresSel.includes(row.gestor))                  return false
       if (clustersSel.length        && !clustersSel.includes(row.cluster))                 return false
       if (empreendimentosSel.length && !empreendimentosSel.includes(row.nome_empreendimento)) return false
+      if (tierEmpsSel.length        && !tierEmpsSel.includes(row.nome_empreendimento))     return false
       return true
     })
-  }, [dadosBrutos, tipologiasSel, gestoresSel, clustersSel, empreendimentosSel])
+  }, [dadosBrutos, tipologiasSel, gestoresSel, clustersSel, empreendimentosSel, tierEmpsSel])
 
   // ── Opções bidirecionais — cada dimensão filtrada pelas OUTRAS ativadas ───
   const filtrosDisponiveis = useMemo(() => {

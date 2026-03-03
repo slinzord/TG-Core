@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Query
 from typing import Optional
-from services import dashboard_service
+from services import dashboard_service, analise_service
 
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -80,6 +80,18 @@ def estrutural(
         cluster=cluster,
         empreendimento=empreendimento,
     )
+
+
+@router.post("/analise")
+def analise(payload: dict):
+    """
+    Gera uma análise textual do estado atual do dashboard.
+    Recebe um resumo dos dados filtrados e retorna um parágrafo executivo.
+    Se ANTHROPIC_API_KEY estiver no ambiente, usa Claude. Caso contrário, usa templates.
+    """
+    resultado = analise_service.gerar_analise(payload)
+    usa_ia = bool(__import__("os").getenv("ANTHROPIC_API_KEY"))
+    return {**resultado, "fonte": "claude" if usa_ia else "template"}
 
 
 @router.post("/cache/limpar")

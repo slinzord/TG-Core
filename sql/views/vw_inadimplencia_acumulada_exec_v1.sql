@@ -518,8 +518,8 @@ rankings AS (
 
     -- ══════════════════════════════════════════════════════════════════════════
     -- TIERS — thresholds absolutos por tipologia
-    -- Incorporação : mensal ≤15% T1/≤20% T2/>20% T3 | acum. ≤3% T1/≤4,5% T2/>4,5% T3
-    -- Lot./Cond.   : mensal ≤20% T1/≤25% T2/>25% T3 | acum. ≤5% T1/≤7,5% T2/>7,5% T3
+    -- Incorporação : mensal ≤15% T1/≤20% T2/>20% T3 | acum. ≤%3 T1/≤6% T2/>6% T3
+    -- Lot./Cond.   : mensal ≤20% T1/≤25% T2/>25% T3 | acum. ≤3% T1/≤6% T2/>6% T3
     -- meses_ate_agora < 6 → NULL (sem dados suficientes para classificar)
     -- ══════════════════════════════════════════════════════════════════════════
 
@@ -541,20 +541,12 @@ rankings AS (
     END AS tier_empreendimento_mensal,
 
     -- ── 2. Tier empreendimento — acumulada ────────────────────────────────────
+    -- Threshold unificado (Incorporação = Urbanismo): ≤3% T1/≤5% T2/>5% T3
     CASE
-      WHEN r.meses_ate_agora < 6 THEN NULL
-      WHEN r.vertical = 'Incorporação' THEN
-        CASE
-          WHEN r.inadimplencia_acumulada_pct > 0.045 THEN 'TIER 3 - Crítico'
-          WHEN r.inadimplencia_acumulada_pct > 0.030 THEN 'TIER 2 - Atenção'
-          ELSE 'TIER 1 - Bom'
-        END
-      ELSE
-        CASE
-          WHEN r.inadimplencia_acumulada_pct > 0.075 THEN 'TIER 3 - Crítico'
-          WHEN r.inadimplencia_acumulada_pct > 0.050 THEN 'TIER 2 - Atenção'
-          ELSE 'TIER 1 - Bom'
-        END
+      WHEN r.meses_ate_agora < 6                        THEN NULL
+      WHEN r.inadimplencia_acumulada_pct > 0.06         THEN 'TIER 3 - Crítico'
+      WHEN r.inadimplencia_acumulada_pct > 0.03         THEN 'TIER 2 - Atenção'
+      ELSE 'TIER 1 - Bom'
     END AS tier_empreendimento_acumulada,
 
     -- ── 3. Tier vertical — mensal (taxa ponderada da vertical na competencia) ─
@@ -575,20 +567,12 @@ rankings AS (
     END AS tier_vertical_mensal,
 
     -- ── 4. Tier vertical — acumulada ──────────────────────────────────────────
+    -- Threshold unificado: ≤3% T1/≤5% T2/>5% T3
     CASE
-      WHEN r.meses_ate_agora < 6 THEN NULL
-      WHEN r.vertical = 'Incorporação' THEN
-        CASE
-          WHEN r.pct_acum_vertical > 0.045 THEN 'TIER 3 - Crítico'
-          WHEN r.pct_acum_vertical > 0.030 THEN 'TIER 2 - Atenção'
-          ELSE 'TIER 1 - Bom'
-        END
-      ELSE
-        CASE
-          WHEN r.pct_acum_vertical > 0.075 THEN 'TIER 3 - Crítico'
-          WHEN r.pct_acum_vertical > 0.050 THEN 'TIER 2 - Atenção'
-          ELSE 'TIER 1 - Bom'
-        END
+      WHEN r.meses_ate_agora < 6              THEN NULL
+      WHEN r.pct_acum_vertical > 0.06        THEN 'TIER 3 - Crítico'
+      WHEN r.pct_acum_vertical > 0.03         THEN 'TIER 2 - Atenção'
+      ELSE 'TIER 1 - Bom'
     END AS tier_vertical_acumulada,
 
     -- ── 5. Tier gestor — mensal (taxa ponderada do gestor na competencia) ─────
@@ -609,21 +593,67 @@ rankings AS (
     END AS tier_gestor_mensal,
 
     -- ── 6. Tier gestor — acumulada ────────────────────────────────────────────
+    -- Threshold unificado: ≤3% T1/≤5% T2/>5% T3
+    CASE
+      WHEN r.meses_ate_agora < 6            THEN NULL
+      WHEN r.pct_acum_gestor > 0.06         THEN 'TIER 3 - Crítico'
+      WHEN r.pct_acum_gestor > 0.03         THEN 'TIER 2 - Atenção'
+      ELSE 'TIER 1 - Bom'
+    END AS tier_gestor_acumulada,
+
+    -- ── 7. Tier empreendimento — consolidado (pior dos dois critérios) ────────
+    -- Acumulada unificada (≤3%/≤5%/>5%); mensal mantém distinção por tipologia
     CASE
       WHEN r.meses_ate_agora < 6 THEN NULL
       WHEN r.vertical = 'Incorporação' THEN
         CASE
-          WHEN r.pct_acum_gestor > 0.045 THEN 'TIER 3 - Crítico'
-          WHEN r.pct_acum_gestor > 0.030 THEN 'TIER 2 - Atenção'
+          WHEN r.inadimplencia_mes_pct > 0.20 OR r.inadimplencia_acumulada_pct > 0.06 THEN 'TIER 3 - Crítico'
+          WHEN r.inadimplencia_mes_pct > 0.15 OR r.inadimplencia_acumulada_pct > 0.03 THEN 'TIER 2 - Atenção'
           ELSE 'TIER 1 - Bom'
         END
-      ELSE
+      ELSE  -- Urbanismo
         CASE
-          WHEN r.pct_acum_gestor > 0.075 THEN 'TIER 3 - Crítico'
-          WHEN r.pct_acum_gestor > 0.050 THEN 'TIER 2 - Atenção'
+          WHEN r.inadimplencia_mes_pct > 0.25 OR r.inadimplencia_acumulada_pct > 0.06 THEN 'TIER 3 - Crítico'
+          WHEN r.inadimplencia_mes_pct > 0.20 OR r.inadimplencia_acumulada_pct > 0.03 THEN 'TIER 2 - Atenção'
           ELSE 'TIER 1 - Bom'
         END
-    END AS tier_gestor_acumulada
+    END AS tier_empreendimento,
+
+    -- ── 8. Tier vertical — consolidado ────────────────────────────────────────
+    -- Acumulada unificada (≤3%/≤5%/>5%); mensal mantém distinção por tipologia
+    CASE
+      WHEN r.meses_ate_agora < 6 THEN NULL
+      WHEN r.vertical = 'Incorporação' THEN
+        CASE
+          WHEN r.pct_mes_vertical > 0.20 OR r.pct_acum_vertical > 0.06 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_vertical > 0.15 OR r.pct_acum_vertical > 0.03 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+      ELSE  -- Urbanismo
+        CASE
+          WHEN r.pct_mes_vertical > 0.25 OR r.pct_acum_vertical > 0.06 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_vertical > 0.20 OR r.pct_acum_vertical > 0.03 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+    END AS tier_vertical,
+
+    -- ── 9. Tier gestor — consolidado ──────────────────────────────────────────
+    -- Acumulada unificada (≤3%/≤5%/>5%); mensal mantém distinção por tipologia
+    CASE
+      WHEN r.meses_ate_agora < 6 THEN NULL
+      WHEN r.vertical = 'Incorporação' THEN
+        CASE
+          WHEN r.pct_mes_gestor > 0.20 OR r.pct_acum_gestor > 0.06 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_gestor > 0.15 OR r.pct_acum_gestor > 0.03 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+      ELSE  -- Urbanismo
+        CASE
+          WHEN r.pct_mes_gestor > 0.25 OR r.pct_acum_gestor > 0.06 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_gestor > 0.20 OR r.pct_acum_gestor > 0.03 THEN 'TIER 2 - Atenção'
+          ELSE 'TIER 1 - Bom'
+        END
+    END AS tier_gestor
 
   FROM ranking_pre r
 )
@@ -712,16 +742,20 @@ SELECT
   r.ranking_vertical_acumulada,           -- posicao na vertical pela taxa acumulada snapshot
   r.ranking_gestor_acumulada,             -- posicao no gestor pela taxa acumulada snapshot
 
-  -- ── Tiers — thresholds absolutos por tipologia ────────────────────────────────
-  -- Incorporação : mensal ≤15% T1/≤20% T2/>20% T3 | acum. ≤3% T1/≤4,5% T2/>4,5% T3
-  -- Lot./Cond.   : mensal ≤20% T1/≤25% T2/>25% T3 | acum. ≤5% T1/≤7,5% T2/>7,5% T3
+  -- ── Tiers — thresholds por tipologia ─────────────────────────────────────────
+  -- Acumulada (unificada): ≤3% T1/≤5% T2/>5% T3  (igual para Incorporação e Urbanismo)
+  -- Incorporação — mensal: ≤15% T1/≤20% T2/>20% T3
+  -- Urbanismo    — mensal: ≤20% T1/≤25% T2/>25% T3
   -- NULL quando meses_ate_agora < 6 (dados insuficientes)
   r.tier_empreendimento_mensal,           -- tier do empreendimento pela taxa mensal
   r.tier_empreendimento_acumulada,        -- tier do empreendimento pela taxa acumulada
+  r.tier_empreendimento,                  -- tier do empreendimento consolidado (pior dos dois)
   r.tier_vertical_mensal,                 -- tier da vertical (taxa ponderada mensal)
   r.tier_vertical_acumulada,              -- tier da vertical (taxa ponderada acumulada)
+  r.tier_vertical,                        -- tier da vertical consolidado (pior dos dois)
   r.tier_gestor_mensal,                   -- tier do gestor (taxa ponderada mensal)
   r.tier_gestor_acumulada,                -- tier do gestor (taxa ponderada acumulada)
+  r.tier_gestor,                          -- tier do gestor consolidado (pior dos dois)
 
   -- ── Maturidade ────────────────────────────────────────────────────────────────
   r.meses_ate_agora,                     -- meses com dados ate a competencia (guard < 6 → tier NULL)
