@@ -440,8 +440,11 @@ export function useDashboardData() {
 
     const baseMetricas = {
       totalVencido:              ultimo.vencimento_acumulado,
+      totalVencidoMensal:        ultimo.vencido_mensal,
       totalRecebido:             recebidoLiquidoUltimo,
+      totalRecebidoMensal:       (ultimo.recebido_total_mes || 0) - (ultimo.recebido_distratos || 0),
       totalRecebidoGross:        ultimo.recebido_total_acumulado,
+      totalRecebidoGrossMensal:  ultimo.recebido_total_mes,
       totalBoletadoFuturo,
       inadimplenciaAcumulada:    inadim,
       inadimplenciaMes:          ultimo.pct_inadimplencia_mes,
@@ -451,11 +454,19 @@ export function useDashboardData() {
       eficienciaCobranca:        eficiencia,
       eficienciaMediaHistorica,
       deltaVencido:           delta(ultimo.vencimento_acumulado,        penult?.vencimento_acumulado),
+      deltaVencidoMensal:     delta(ultimo.vencido_mensal,              penult?.vencido_mensal),
       deltaRecebido:          delta(recebidoLiquidoUltimo,              recebidoLiquidoPenult),
+      deltaRecebidoMensal:    delta(
+        (ultimo.recebido_total_mes || 0) - (ultimo.recebido_distratos || 0),
+        penult ? (penult.recebido_total_mes || 0) - (penult.recebido_distratos || 0) : null),
       deltaInadimplencia:     delta(inadim,                             penult?.pct_inadimplencia_acumulada),
       deltaEficiencia:        delta(eficiencia,                         eficienciaAnterior),
       yoyVencido:             delta(ultimo.vencimento_acumulado,        refYoY?.vencimento_acumulado),
+      yoyVencidoMensal:       delta(ultimo.vencido_mensal,              refYoY?.vencido_mensal),
       yoyRecebido:            delta(recebidoLiquidoUltimo,              refYoY ? ((refYoY.recebido_total_acumulado || 0) - (refYoY.recebido_distratos_acumulado || 0)) : null),
+      yoyRecebidoMensal:      delta(
+        (ultimo.recebido_total_mes || 0) - (ultimo.recebido_distratos || 0),
+        refYoY ? (refYoY.recebido_total_mes || 0) - (refYoY.recebido_distratos || 0) : null),
       yoyInadimplencia:       delta(inadim,                             refYoY?.pct_inadimplencia_acumulada),
       yoyEficiencia:          delta(eficiencia,                         eficienciaYoY),
       porAno,

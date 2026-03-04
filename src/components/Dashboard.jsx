@@ -41,12 +41,13 @@ function ColInfo({ tip }) {
   )
 }
 
-function SectionLabel({ label }) {
+function SectionLabel({ label, right }) {
   return (
     <div className="flex items-center gap-2.5 mb-3">
       <span className="text-slate-400 text-[10px] font-bold uppercase tracking-[0.8px] whitespace-nowrap">
         {label}
       </span>
+      {right && <div className="shrink-0">{right}</div>}
       <div className="flex-1 h-px bg-slate-200" />
     </div>
   )
@@ -381,6 +382,17 @@ export function Dashboard({ data }) {
   const [analiseLoading, setAnaliseLoading] = useState(false)
   const [analiseMinimized, setAnaliseMinimized] = useState(false)
   const [periodoEvolucao, setPeriodoEvolucao] = useState('mensal')
+  // Alternância global: 'acum' = inadimplência acumulada (padrão) | 'mes' = inadimplência mensal
+  const [modoVis, setModoVis] = useState('acum')
+
+  // Nomes dos campos que variam conforme modoVis — usados em todos os cálculos de gráficos/tabela
+  const fValor    = modoVis === 'acum' ? 'inadimplencia_acumulada_valor' : 'inadimplencia_mes_valor'
+  const fBase     = modoVis === 'acum' ? 'vencimento_acumulado_base'     : 'vencimento_mes_base'
+  const fPct      = modoVis === 'acum' ? 'inadimplencia_acumulada_pct'   : 'inadimplencia_mes_pct'
+  const fU12m     = modoVis === 'acum' ? 'media_u12m_acumulada_pct_pond' : 'media_u12m_mensal_pct_pond'
+  const fTier     = modoVis === 'acum' ? 'tier_empreendimento_acumulada' : 'tier_empreendimento_mensal'
+  const fTierGest = modoVis === 'acum' ? 'tier_gestor_acumulada'         : 'tier_gestor_mensal'
+  const fRanking  = modoVis === 'acum' ? 'ranking_vertical_acumulada'    : 'ranking_vertical_mensal'
 
   // Set de empreendimentos dos tiers selecionados — sem dependência de snapshotTipologiaBase
   const tierEmpSet = useMemo(() => {
@@ -393,11 +405,11 @@ export function Dashboard({ data }) {
     })
     const set = new Set()
     Object.values(latestByEmp).forEach(r => {
-      const t = parseTier(r.tier_empreendimento_acumulada) ?? worstTier(r.tier_empreendimento_mensal, r.tier_empreendimento_acumulada)
+      const t = parseTier(r[fTier]) ?? worstTier(r.tier_empreendimento_mensal, r.tier_empreendimento_acumulada)
       if (localTierSel.includes(t)) set.add(r.nome_empreendimento)
     })
     return set
-  }, [dadosEstruturais, localTierSel])
+  }, [dadosEstruturais, localTierSel, fTier])
 
   // Sincroniza tier → hook: afeta metricas (cards) via dadosFiltrados
   useEffect(() => {
@@ -483,8 +495,8 @@ export function Dashboard({ data }) {
   const pctPondGrupo = (rows) => {
     let inadAcum = 0, venc = 0
     rows.forEach((r) => {
-      inadAcum += r.inadimplencia_acumulada_valor ?? 0
-      venc     += r.vencimento_acumulado_base     ?? 0
+      inadAcum += r[fValor] ?? 0
+      venc     += r[fBase]  ?? 0
     })
     return venc > 0 ? (inadAcum / venc) * 100 : null
   }
@@ -502,8 +514,8 @@ export function Dashboard({ data }) {
       grupos.forEach((g) => {
         const k = `${g}||${c}`
         if (!byCompGrupo[k]) byCompGrupo[k] = { inadAcum: 0, venc: 0 }
-        byCompGrupo[k].inadAcum += r.inadimplencia_acumulada_valor ?? 0
-        byCompGrupo[k].venc     += r.vencimento_acumulado_base     ?? 0
+        byCompGrupo[k].inadAcum += r[fValor] ?? 0
+        byCompGrupo[k].venc     += r[fBase]  ?? 0
       })
     })
     const result = {}
@@ -515,7 +527,7 @@ export function Dashboard({ data }) {
       result[g] = media(vals)
     })
     return result
-  }, [tipologiaRows])
+  }, [tipologiaRows, modoVis])
 
   // tipologiaChartData: % ponderada do último competencia (SUM/SUM por tipologia)
   const tipologiaChartData = useMemo(() => {
@@ -534,13 +546,13 @@ export function Dashboard({ data }) {
       label:      s.label,
       cor:        s.cor,
       percentual: pctPondGrupo(s.rows),
-      valor:      s.rows.reduce((sum, r) => sum + (r.inadimplencia_acumulada_valor ?? 0), 0),
+      valor:      s.rows.reduce((sum, r) => sum + (r[fValor] ?? 0), 0),
       meta:       T1_META_ACUM[s.label] ?? 3,
       ativo: gestorTipologias
         ? gestorTipologias.has(s.label)
         : s.label === 'Todos' ? filtros.tipologias.length === 0 : filtros.tipologias.includes(s.label),
     }))
-  }, [snapshotTipologiaBase, mediaTipologia, filtros.tipologias, gestorTipologias])
+  }, [snapshotTipologiaBase, mediaTipologia, filtros.tipologias, gestorTipologias, modoVis])
 
   // Snapshot para o gráfico de tier — igual a snapshotTipologiaBase mas SEM o filtro tierEmpSet,
   // evitando que o gráfico de tier se auto-filtre ao ser clicado.
@@ -566,10 +578,10 @@ export function Dashboard({ data }) {
     const acc = {}
     TIERS.forEach(({ tier }) => { acc[tier] = { inadAcum: 0, venc: 0 } })
     snapshotForTierChart.forEach((r) => {
-      const t = parseTier(r.tier_empreendimento_acumulada) ?? worstTier(r.tier_empreendimento_mensal, r.tier_empreendimento_acumulada)
+      const t = parseTier(r[fTier]) ?? worstTier(r.tier_empreendimento_mensal, r.tier_empreendimento_acumulada)
       if (!t || !acc[t]) return
-      acc[t].inadAcum += r.inadimplencia_acumulada_valor ?? 0
-      acc[t].venc     += r.vencimento_acumulado_base     ?? 0
+      acc[t].inadAcum += r[fValor] ?? 0
+      acc[t].venc     += r[fBase]  ?? 0
     })
     return TIERS.map(({ tier, label, cor }) => ({
       label,
@@ -579,7 +591,7 @@ export function Dashboard({ data }) {
       valor:      acc[tier].inadAcum,
       ativo:      localTierSel.length === 0 || localTierSel.includes(tier),
     }))
-  }, [snapshotForTierChart, localTierSel])
+  }, [snapshotForTierChart, localTierSel, modoVis])
 
   // gestorChartData: % ponderada do último comp (SUM/SUM) + média histórica SUM/SUM por gestor
   const gestorChartData = useMemo(() => {
@@ -588,14 +600,14 @@ export function Dashboard({ data }) {
     snapshotGestorBase.forEach((r) => {
       const g = r.gestor || 'Sem gestor'
       if (!accGest[g]) accGest[g] = { inadAcum: 0, venc: 0 }
-      accGest[g].inadAcum += r.inadimplencia_acumulada_valor ?? 0
-      accGest[g].venc     += r.vencimento_acumulado_base     ?? 0
+      accGest[g].inadAcum += r[fValor] ?? 0
+      accGest[g].venc     += r[fBase]  ?? 0
     })
     // Tier do gestor: usa tier_gestor_acumulada (critério acumulado do portfólio do gestor)
   const tierByGest = {}
   snapshotGestorBase.forEach((r) => {
     const g = r.gestor || 'Sem gestor'
-    if (!tierByGest[g]) tierByGest[g] = parseTier(r.tier_gestor_acumulada)
+    if (!tierByGest[g]) tierByGest[g] = parseTier(r[fTierGest])
   })
 
   // Histórico: SUM/SUM por (gestor, competencia) → avg dos meses
@@ -605,8 +617,8 @@ export function Dashboard({ data }) {
       const c = r.competencia
       const k = `${g}||${c}`
       if (!histByGestComp[k]) histByGestComp[k] = { g, inadAcum: 0, venc: 0 }
-      histByGestComp[k].inadAcum += r.inadimplencia_acumulada_valor ?? 0
-      histByGestComp[k].venc     += r.vencimento_acumulado_base     ?? 0
+      histByGestComp[k].inadAcum += r[fValor] ?? 0
+      histByGestComp[k].venc     += r[fBase]  ?? 0
     })
     const histMedia = {}
     Object.values(histByGestComp).forEach(({ g, inadAcum, venc }) => {
@@ -628,7 +640,7 @@ export function Dashboard({ data }) {
       .sort((a, b) => (b.percentual ?? 0) - (a.percentual ?? 0))
       .slice(0, 10)
       .map((r, i) => ({ ...r, corEscala: GESTOR_SCALE[Math.min(i, GESTOR_SCALE.length - 1)] }))
-  }, [snapshotGestorBase, gestorRows, localGestorSel])
+  }, [snapshotGestorBase, gestorRows, localGestorSel, modoVis])
 
   // Base da tabela: filtra tipologia/gestor/cluster (globais) + localGestorSel do gráfico,
   // mas NÃO filtra por empreendimento — para não sumir linhas ao marcar checkboxes
@@ -658,12 +670,12 @@ export function Dashboard({ data }) {
         nome,
         tipologia: tipologiaOf(ult),
         gestor: ult?.gestor || '-',
-        mediaU12m: media(u12.map((r) => asPct(r.media_u12m_acumulada_pct_pond ?? r.inadimplencia_acumulada_pct))),
-        atual: asPct(ult?.inadimplencia_acumulada_pct ?? ult?.inadimplencia_mes_pct),
-        valor: ult?.inadimplencia_acumulada_valor ?? 0,
+        mediaU12m: media(u12.map((r) => asPct(r[fU12m] ?? r[fPct]))),
+        atual: asPct(ult?.[fPct]),
+        valor: ult?.[fValor] ?? 0,
         tendencia: ult?.tendencia_mensal || '-',
-        ranking: ult?.ranking_vertical_acumulada ?? null,
-        tier: parseTier(ult?.tier_empreendimento_acumulada) ?? worstTier(ult?.tier_empreendimento_acumulada, ult?.tier_empreendimento_acumulada),
+        ranking: ult?.[fRanking] ?? null,
+        tier: parseTier(ult?.[fTier]) ?? worstTier(ult?.tier_empreendimento_mensal, ult?.tier_empreendimento_acumulada),
       }
     })
     const sorted = rows.sort((a, b) => {
@@ -680,7 +692,7 @@ export function Dashboard({ data }) {
       return sortConfig.direction === 'asc' ? valA - valB : valB - valA
     })
     return localTierSel.length ? sorted.filter(r => localTierSel.includes(r.tier)) : sorted
-  }, [empreendimentosTableBase, sortConfig, localTierSel])
+  }, [empreendimentosTableBase, sortConfig, localTierSel, modoVis])
 
 
   // ── Evolução mensal/trimestral da inadimplência acumulada ─────────────────
@@ -691,8 +703,8 @@ export function Dashboard({ data }) {
       const comp = (r.competencia || '').slice(0, 7)
       if (comp.length < 7) return
       if (!byComp[comp]) byComp[comp] = { valor: 0, base: 0 }
-      byComp[comp].valor += r.inadimplencia_acumulada_valor ?? 0
-      byComp[comp].base  += r.vencimento_acumulado_base     ?? 0
+      byComp[comp].valor += r[fValor] ?? 0
+      byComp[comp].base  += r[fBase]  ?? 0
     })
 
     // Lookup completo (todos os meses, incluindo anteriores a fev/24) para servir o YoY
@@ -830,7 +842,7 @@ export function Dashboard({ data }) {
     }))
 
     return [...dados, ...projecoes]
-  }, [estruturalBase, periodoEvolucao])
+  }, [estruturalBase, periodoEvolucao, modoVis])
 
   const primeiroProjetado = useMemo(() => {
     const idx = evolucaoChartData.findIndex((d) => d.projetado)
@@ -949,18 +961,74 @@ export function Dashboard({ data }) {
           </div>
         </header>
 
-        <SectionLabel label="Indicadores Estruturais" />
+        <SectionLabel
+          label="Indicadores Estruturais"
+          right={
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-[0.5px]">Visão</span>
+              <div className="inline-flex rounded-lg overflow-hidden border border-slate-200 text-[11px] font-semibold">
+                <button
+                  onClick={() => setModoVis('acum')}
+                  className={clsx(
+                    'px-3 py-1.5 transition-colors cursor-pointer',
+                    modoVis === 'acum' ? 'bg-[#1A3EB5] text-white' : 'bg-white text-slate-500 hover:bg-slate-50'
+                  )}
+                >Acumulada</button>
+                <button
+                  onClick={() => setModoVis('mes')}
+                  className={clsx(
+                    'px-3 py-1.5 border-l border-slate-200 transition-colors cursor-pointer',
+                    modoVis === 'mes' ? 'bg-[#1A3EB5] text-white' : 'bg-white text-slate-500 hover:bg-slate-50'
+                  )}
+                >Mensal</button>
+              </div>
+            </div>
+          }
+        />
         <div ref={sentinelRef} className="h-px" />
-        <MetricCards metricas={metricas} />
 
-        {/* Overlay compacto fixo — sem alterar o fluxo, sem bounce */}
-        <div className={clsx(
-          'fixed top-0 inset-x-0 z-40 bg-white/95 backdrop-blur-sm transition-transform duration-200',
-          cardsSticky ? 'translate-y-0 shadow-md' : '-translate-y-full'
-        )}>
-          <div className="max-w-[1600px] mx-auto px-8 pt-3 pb-2">
-            <MetricCards metricas={metricas} compact />
+        {/*
+          Ghost + absolute: o wrapper sticky reserva sempre a altura do card completo
+          (ghost invisível), evitando layout shift e o bounce.
+          O card compacto é sobreposto via absolute sem afetar o fluxo.
+        */}
+        <div className={clsx('relative', cardsSticky && 'sticky top-0 z-40')}>
+          {/* Ghost: reserva a altura total para evitar layout shift */}
+          <div className={cardsSticky ? 'invisible pointer-events-none' : undefined}>
+            <MetricCards metricas={metricas} modoVis={modoVis} />
           </div>
+
+          {/* Card compacto: fundo e sombra próprios, cobre exatamente sua altura */}
+          {cardsSticky && (
+            <div
+              className="absolute top-0 inset-x-0 bg-white pt-2.5 pb-3"
+              style={{ boxShadow: '0 4px 12px -4px rgba(0,0,0,0.10)' }}
+            >
+              {/* Toggle fica visível mesmo no modo congelado */}
+              <div className="flex justify-start mb-1.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-[0.5px]">Visão</span>
+                  <div className="inline-flex rounded-lg overflow-hidden border border-slate-200 text-[11px] font-semibold">
+                    <button
+                      onClick={() => setModoVis('acum')}
+                      className={clsx(
+                        'px-3 py-1.5 transition-colors cursor-pointer',
+                        modoVis === 'acum' ? 'bg-[#1A3EB5] text-white' : 'bg-white text-slate-500 hover:bg-slate-50'
+                      )}
+                    >Acumulada</button>
+                    <button
+                      onClick={() => setModoVis('mes')}
+                      className={clsx(
+                        'px-3 py-1.5 border-l border-slate-200 transition-colors cursor-pointer',
+                        modoVis === 'mes' ? 'bg-[#1A3EB5] text-white' : 'bg-white text-slate-500 hover:bg-slate-50'
+                      )}
+                    >Mensal</button>
+                  </div>
+                </div>
+              </div>
+              <MetricCards metricas={metricas} compact modoVis={modoVis} />
+            </div>
+          )}
         </div>
 
         {analise && (
@@ -981,6 +1049,19 @@ export function Dashboard({ data }) {
                 <span className="text-[9px] font-bold uppercase tracking-[0.6px] text-slate-400">
                   {analise.fonte === 'claude' ? 'Análise IA · Claude' : analise.fonte === 'erro' ? 'Erro' : 'Diagnóstico automático'}
                 </span>
+                <button
+                  onClick={() => setAnaliseMinimized(v => !v)}
+                  className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-semibold text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                  title={analiseMinimized ? 'Expandir' : 'Minimizar'}
+                >
+                  {analiseMinimized ? 'Expandir' : 'Minimizar'}
+                  <svg width="10" height="10" viewBox="0 0 14 14" fill="none">
+                    {analiseMinimized
+                      ? <path d="M2 4.5L7 9.5L12 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                      : <path d="M2 9.5L7 4.5L12 9.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                    }
+                  </svg>
+                </button>
               </div>
               {!analiseMinimized && (
                 <p className="text-[13px] text-slate-700 leading-relaxed m-0">{analise.texto}</p>
@@ -1202,13 +1283,13 @@ export function Dashboard({ data }) {
                     <div className="flex items-center">Gestor<ColInfo tip={"Gestor responsável pelo empreendimento.\nColuna BD: gestor"} /><SortIndicator currentSort={sortConfig} columnKey="gestor" /></div>
                   </th>
                   <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('mediaU12m')}>
-                    <div className="flex items-center justify-end">Inadimp. U12M Acum.<ColInfo tip={"Média ponderada dos últimos 12 meses da inadimplência acumulada.\nColuna BD: media_u12m_acumulada_pct_pond"} /><SortIndicator currentSort={sortConfig} columnKey="mediaU12m" /></div>
+                    <div className="flex items-center justify-end">Inadimp. U12M {modoVis === 'acum' ? 'Acum.' : 'Mensal'}<ColInfo tip={"Média ponderada dos últimos 12 meses.\nColuna BD: media_u12m_acumulada_pct_pond / media_u12m_mensal_pct_pond"} /><SortIndicator currentSort={sortConfig} columnKey="mediaU12m" /></div>
                   </th>
                   <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('atual')}>
-                    <div className="flex items-center justify-end">Inadimp. Acumulada<ColInfo tip={"Total vencido acumulado ÷ base acumulada total no fechamento.\nColuna BD: inadimplencia_acumulada_pct"} /><SortIndicator currentSort={sortConfig} columnKey="atual" /></div>
+                    <div className="flex items-center justify-end">Inadimp. {modoVis === 'acum' ? 'Acumulada' : 'Mensal'}<ColInfo tip={"Percentual de inadimplência no fechamento.\nColuna BD: inadimplencia_acumulada_pct / inadimplencia_mes_pct"} /><SortIndicator currentSort={sortConfig} columnKey="atual" /></div>
                   </th>
                   <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('valor')}>
-                    <div className="flex items-center justify-end">Valor Inadimp.<ColInfo tip={"Valor total da inadimplência acumulada em R$.\nColuna BD: inadimplencia_acumulada_valor"} /><SortIndicator currentSort={sortConfig} columnKey="valor" /></div>
+                    <div className="flex items-center justify-end">Valor Inadimp.<ColInfo tip={"Valor total da inadimplência em R$.\nColuna BD: inadimplencia_acumulada_valor / inadimplencia_mes_valor"} /><SortIndicator currentSort={sortConfig} columnKey="valor" /></div>
                   </th>
                   <th className="group text-right px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.5px] cursor-pointer hover:bg-slate-100 transition-colors select-none" onClick={() => handleSort('tendencia')}>
                     <div className="flex items-center justify-end">Tendência<ColInfo tip={"Compara U6M vs U12M da inadimplência mensal.\nColuna BD: tendencia_mensal"} /><SortIndicator currentSort={sortConfig} columnKey="tendencia" /></div>
@@ -1260,7 +1341,7 @@ export function Dashboard({ data }) {
           <div className="flex items-start justify-between mb-1 gap-4">
             <div className="min-w-0">
               <p className="text-slate-500 text-[11px] font-bold uppercase tracking-[0.6px] m-0">
-                Evolução da inadimplência acumulada
+                Evolução da inadimplência {modoVis === 'acum' ? 'acumulada' : 'mensal'}
               </p>
               {/* Legenda visual */}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5">

@@ -104,11 +104,12 @@ function DeltaBadge({ label, valor, invert = false }) {
   )
 }
 
-export function MetricCards({ metricas, compact = false }) {
+export function MetricCards({ metricas, compact = false, modoVis = 'acum' }) {
   if (!metricas) return null
 
   const [modoCards, setModoCards] = useState('media')
-  const [modoInadimpl, setModoInadimpl] = useState('acum')
+
+  const acum = modoVis === 'acum'
 
   const anos = Object.entries(metricas.porAno)
     .filter(([ano]) => Number(ano) <= 2027)
@@ -118,25 +119,25 @@ export function MetricCards({ metricas, compact = false }) {
     ? '#10b981'
     : metricas.eficienciaMediaHistorica >= 70 ? '#f59e0b' : '#ef4444'
 
-  const inadimCor = metricas.inadimplenciaAcumulada > 10 ? '#ef4444'
-    : metricas.inadimplenciaAcumulada > 5 ? '#f59e0b' : '#10b981'
+  const inadimVal = acum ? metricas.inadimplenciaAcumulada : metricas.inadimplenciaMes
+  const inadimCor = inadimVal > 10 ? '#ef4444' : inadimVal > 5 ? '#f59e0b' : '#10b981'
 
   const cards = [
     {
-      titulo:            'Vencido Acumulado',
-      valorHero:         fmtR(metricas.totalVencido, true),
-      deltaMoM:          metricas.deltaVencido,
-      deltaYoY:          metricas.yoyVencido,
-      tooltipHero:       'Clientes Ativos + Quitados',
-      valorSecundario:   fmtR(metricas.totalBoletadoFuturo, true),
+      titulo:            acum ? 'Vencido Acumulado' : 'Vencido Mensal',
+      valorHero:         fmtR(acum ? metricas.totalVencido : metricas.totalVencidoMensal, true),
+      deltaMoM:          acum ? metricas.deltaVencido    : metricas.deltaVencidoMensal,
+      deltaYoY:          acum ? metricas.yoyVencido      : metricas.yoyVencidoMensal,
+      tooltipHero:       acum ? 'Clientes Ativos + Quitados' : 'Total vencido no mês',
+      valorSecundario:   acum ? fmtR(metricas.totalBoletadoFuturo, true) : null,
       tooltipSecundario: 'A Boletar — meses futuros',
       labelSecundario:   'A BOLETAR FUTURO',
       cor:               '#1A6EE8',
       bordaCor:          '#1A6EE8',
-      anosCampo:         'mediaBoletado',
-      totalCampo:        'totalBoletado',
-      labelAno:          'Média boletado/mês por ano',
-      labelAnoSoma:      'Total boletado por ano',
+      anosCampo:         acum ? 'mediaBoletado' : 'mediaVencido',
+      totalCampo:        acum ? 'totalBoletado' : 'totalVencido',
+      labelAno:          acum ? 'Média boletado/mês por ano' : 'Média vencido/mês por ano',
+      labelAnoSoma:      acum ? 'Total boletado por ano'     : 'Total vencido por ano',
       tipoAno:           'moeda',
       Icon: () => (
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
@@ -147,19 +148,23 @@ export function MetricCards({ metricas, compact = false }) {
       ),
     },
     {
-      titulo:            'Recebido Acumulado',
-      valorHero:         fmtR(metricas.totalRecebido, true),
-      deltaMoM:          metricas.deltaRecebido,
-      deltaYoY:          metricas.yoyRecebido,
-      tooltipHero:       'Clientes Ativos + Quitados',
-      valorSecundario:   fmtR(metricas.totalRecebidoGross, true),
-      labelSecundario:   'RECEBIDO ACUMULADO + DISTRATOS',
-      tooltipSecundario: 'Clientes Ativos + Quitados + Distratos',
+      titulo:            acum ? 'Recebido Acumulado' : 'Recebido Mensal',
+      valorHero:         fmtR(acum ? metricas.totalRecebido : metricas.totalRecebidoMensal, true),
+      deltaMoM:          acum ? metricas.deltaRecebido    : metricas.deltaRecebidoMensal,
+      deltaYoY:          acum ? metricas.yoyRecebido      : metricas.yoyRecebidoMensal,
+      tooltipHero:       acum ? 'Clientes Ativos + Quitados' : 'Recebido líquido no mês',
+      valorSecundario:   acum
+        ? fmtR(metricas.totalRecebidoGross, true)
+        : fmtR(metricas.totalRecebidoGrossMensal, true),
+      labelSecundario:   acum ? 'RECEBIDO ACUMULADO + DISTRATOS' : 'RECEBIDO BRUTO NO MÊS',
+      tooltipSecundario: acum
+        ? 'Clientes Ativos + Quitados + Distratos'
+        : 'Inclui distratos recebidos no mês',
       cor:               '#10b981',
       bordaCor:          '#10b981',
       anosCampo:         'mediaRecebido',
       totalCampo:        'totalRecebido',
-      labelAno:          'Média mensal por ano',
+      labelAno:          'Média recebido/mês por ano',
       labelAnoSoma:      'Total recebido por ano',
       tipoAno:           'moeda',
       Icon: () => (
@@ -170,35 +175,31 @@ export function MetricCards({ metricas, compact = false }) {
       ),
     },
     {
-      titulo:            modoInadimpl === 'acum' ? 'Inadimplência Acumulada' : 'Inadimplência Mensal',
+      titulo:            acum ? 'Inadimplência Acumulada' : 'Inadimplência Mensal',
       isInadimpl:        true,
-      valorHero:         modoInadimpl === 'acum'
-        ? formatarPercentual(metricas.inadimplenciaAcumulada)
-        : formatarPercentual(metricas.inadimplenciaMes),
-      valorHeroAbs:      modoInadimpl === 'acum'
-        ? metricas.inadimplenciaAbsolutaAcumulada
-        : metricas.inadimplenciaAbsolutaMensal,
-      deltaMoM:          modoInadimpl === 'acum' ? metricas.deltaInadimplencia    : metricas.deltaInadimplenciaMes,
-      deltaYoY:          modoInadimpl === 'acum' ? metricas.yoyInadimplencia      : metricas.yoyInadimplenciaMes,
+      valorHero:         formatarPercentual(inadimVal),
+      valorHeroAbs:      acum ? metricas.inadimplenciaAbsolutaAcumulada : metricas.inadimplenciaAbsolutaMensal,
+      deltaMoM:          acum ? metricas.deltaInadimplencia    : metricas.deltaInadimplenciaMes,
+      deltaYoY:          acum ? metricas.yoyInadimplencia      : metricas.yoyInadimplenciaMes,
       deltaInvertida:    true,
-      tooltipHero:       modoInadimpl === 'acum'
+      tooltipHero:       acum
         ? 'Do total vencido acumulado no portfólio, quanto está sem pagar'
         : 'Do total gerado no mês, quanto foi vencido e não pago',
-      valorSecundario:   modoInadimpl === 'acum'
+      valorSecundario:   acum
         ? formatarPercentual(metricas.inadimplenciaU12mAcumulada)
         : formatarPercentual(metricas.inadimplenciaU12mMensal),
-      valorSecundarioAbs: modoInadimpl === 'acum'
+      valorSecundarioAbs: acum
         ? metricas.inadimplenciaU12mAbsAcumulada
         : metricas.inadimplenciaU12mAbsMensal,
-      labelSecundario:   modoInadimpl === 'acum' ? 'MÉDIA U12M ACUMULADA' : 'MÉDIA U12M MENSAL',
-      tooltipSecundario: modoInadimpl === 'acum'
+      labelSecundario:   acum ? 'MÉDIA U12M ACUMULADA' : 'MÉDIA U12M MENSAL',
+      tooltipSecundario: acum
         ? 'Média dos últimos 12 meses de inadimplência acumulada no portfólio'
         : 'Média dos últimos 12 meses de inadimplência mensal no portfólio',
       cor:               inadimCor,
       bordaCor:          inadimCor,
-      anosCampo:         modoInadimpl === 'acum' ? 'mediaInadimpl' : 'mediaInadimplMensal',
-      anosCampoAbs:      modoInadimpl === 'acum' ? 'mediaInadimplAbs' : 'mediaInadimplMensalAbs',
-      labelAno:          modoInadimpl === 'acum' ? 'Inadim. acumulada por ano' : 'Inadim. mensal por ano',
+      anosCampo:         acum ? 'mediaInadimpl'    : 'mediaInadimplMensal',
+      anosCampoAbs:      acum ? 'mediaInadimplAbs' : 'mediaInadimplMensalAbs',
+      labelAno:          acum ? 'Inadim. acumulada por ano' : 'Inadim. mensal por ano',
       tipoAno:           'pct',
       Icon: () => (
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
@@ -210,11 +211,15 @@ export function MetricCards({ metricas, compact = false }) {
       ),
     },
     {
-      titulo:       'Eficiência de Cobrança',
-      valorHero:    metricas.eficienciaMediaHistorica != null ? formatarPercentual(metricas.eficienciaMediaHistorica) : '—',
+      titulo:       acum ? 'Eficiência de Cobrança' : 'Eficiência de Cobrança Mensal',
+      valorHero:    acum
+        ? (metricas.eficienciaMediaHistorica != null ? formatarPercentual(metricas.eficienciaMediaHistorica) : '—')
+        : (metricas.eficienciaCobranca       != null ? formatarPercentual(metricas.eficienciaCobranca)       : '—'),
       deltaMoM:     metricas.deltaEficiencia,
       deltaYoY:     metricas.yoyEficiencia,
-      tooltipHero:  'Média histórica · (Recebido em dia + Recuperação) / Boletado',
+      tooltipHero:  acum
+        ? 'Média histórica · (Recebido em dia + Recuperação) / Boletado'
+        : 'Mês atual · (Recebido em dia + Recuperação) / Boletado',
       cor:          corEfic,
       bordaCor:     corEfic,
       anosCampo:    'mediaEficiencia',
@@ -293,15 +298,9 @@ export function MetricCards({ metricas, compact = false }) {
                   <p className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.5px] m-0">
                     {labelAtivo}
                   </p>
-                  {card.isInadimpl ? (
-                    <TogglePill
-                      modo={modoInadimpl}
-                      onChange={setModoInadimpl}
-                      opcoes={[['acum', 'ACUM.'], ['mes', 'MÊS']]}
-                    />
-                  ) : (card.tipoAno === 'moeda' && (
+                  {!card.isInadimpl && card.tipoAno === 'moeda' && (
                     <TogglePill modo={modoCards} onChange={setModoCards} />
-                  ))}
+                  )}
                 </div>
                 {anos.map(([ano, d]) => (
                   <LinhaAno
