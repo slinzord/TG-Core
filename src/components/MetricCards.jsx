@@ -112,7 +112,7 @@ export function MetricCards({ metricas, compact = false, modoVis = 'acum' }) {
   const acum = modoVis === 'acum'
 
   const anos = Object.entries(metricas.porAno)
-    .filter(([ano]) => Number(ano) <= 2027)
+    .filter(([ano, d]) => Number(ano) <= 2027 && (acum || !d.projetado))
     .sort(([a], [b]) => Number(a) - Number(b))
 
   const corEfic = metricas.eficienciaMediaHistorica >= 85

@@ -519,7 +519,7 @@ rankings AS (
     -- ══════════════════════════════════════════════════════════════════════════
     -- TIERS — thresholds absolutos por tipologia
     -- Incorporação : mensal ≤15% T1/≤20% T2/>20% T3 | acum. ≤%3 T1/≤6% T2/>6% T3
-    -- Lot./Cond.   : mensal ≤20% T1/≤25% T2/>25% T3 | acum. ≤3% T1/≤6% T2/>6% T3
+    -- Lot./Cond.   : mensal ≤25% T1/≤30% T2/>25% T3 | acum. ≤3% T1/≤6% T2/>6% T3
     -- meses_ate_agora < 6 → NULL (sem dados suficientes para classificar)
     -- ══════════════════════════════════════════════════════════════════════════
 
@@ -534,8 +534,8 @@ rankings AS (
         END
       ELSE
         CASE
-          WHEN r.inadimplencia_mes_pct > 0.25 THEN 'TIER 3 - Crítico'
-          WHEN r.inadimplencia_mes_pct > 0.20 THEN 'TIER 2 - Atenção'
+          WHEN r.inadimplencia_mes_pct > 0.30 THEN 'TIER 3 - Crítico'
+          WHEN r.inadimplencia_mes_pct > 0.25 THEN 'TIER 2 - Atenção'
           ELSE 'TIER 1 - Bom'
         END
     END AS tier_empreendimento_mensal,
@@ -560,8 +560,8 @@ rankings AS (
         END
       ELSE
         CASE
-          WHEN r.pct_mes_vertical > 0.25 THEN 'TIER 3 - Crítico'
-          WHEN r.pct_mes_vertical > 0.20 THEN 'TIER 2 - Atenção'
+          WHEN r.pct_mes_vertical > 0.30 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_vertical > 0.25 THEN 'TIER 2 - Atenção'
           ELSE 'TIER 1 - Bom'
         END
     END AS tier_vertical_mensal,
@@ -586,8 +586,8 @@ rankings AS (
         END
       ELSE
         CASE
-          WHEN r.pct_mes_gestor > 0.25 THEN 'TIER 3 - Crítico'
-          WHEN r.pct_mes_gestor > 0.20 THEN 'TIER 2 - Atenção'
+          WHEN r.pct_mes_gestor > 0.30 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_gestor > 0.25 THEN 'TIER 2 - Atenção'
           ELSE 'TIER 1 - Bom'
         END
     END AS tier_gestor_mensal,
@@ -613,8 +613,8 @@ rankings AS (
         END
       ELSE  -- Urbanismo
         CASE
-          WHEN r.inadimplencia_mes_pct > 0.25 OR r.inadimplencia_acumulada_pct > 0.06 THEN 'TIER 3 - Crítico'
-          WHEN r.inadimplencia_mes_pct > 0.20 OR r.inadimplencia_acumulada_pct > 0.03 THEN 'TIER 2 - Atenção'
+          WHEN r.inadimplencia_mes_pct > 0.30 OR r.inadimplencia_acumulada_pct > 0.06 THEN 'TIER 3 - Crítico'
+          WHEN r.inadimplencia_mes_pct > 0.25 OR r.inadimplencia_acumulada_pct > 0.03 THEN 'TIER 2 - Atenção'
           ELSE 'TIER 1 - Bom'
         END
     END AS tier_empreendimento,
@@ -631,8 +631,8 @@ rankings AS (
         END
       ELSE  -- Urbanismo
         CASE
-          WHEN r.pct_mes_vertical > 0.25 OR r.pct_acum_vertical > 0.06 THEN 'TIER 3 - Crítico'
-          WHEN r.pct_mes_vertical > 0.20 OR r.pct_acum_vertical > 0.03 THEN 'TIER 2 - Atenção'
+          WHEN r.pct_mes_vertical > 0.30 OR r.pct_acum_vertical > 0.06 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_vertical > 0.25 OR r.pct_acum_vertical > 0.03 THEN 'TIER 2 - Atenção'
           ELSE 'TIER 1 - Bom'
         END
     END AS tier_vertical,
@@ -649,8 +649,8 @@ rankings AS (
         END
       ELSE  -- Urbanismo
         CASE
-          WHEN r.pct_mes_gestor > 0.25 OR r.pct_acum_gestor > 0.06 THEN 'TIER 3 - Crítico'
-          WHEN r.pct_mes_gestor > 0.20 OR r.pct_acum_gestor > 0.03 THEN 'TIER 2 - Atenção'
+          WHEN r.pct_mes_gestor > 0.30 OR r.pct_acum_gestor > 0.06 THEN 'TIER 3 - Crítico'
+          WHEN r.pct_mes_gestor > 0.25 OR r.pct_acum_gestor > 0.03 THEN 'TIER 2 - Atenção'
           ELSE 'TIER 1 - Bom'
         END
     END AS tier_gestor
