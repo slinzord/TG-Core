@@ -9,19 +9,20 @@ from db.connection import get_connection
 # Configuração das views e cache
 # ──────────────────────────────────────────────
 
-MENSAL_VIEW      = "sandbox.tgcore_mesa_equity.vw_carteira_mensal"
-TOTAL_VIEW       = "sandbox.tgcore_mesa_equity.vw_carteira_total"
-STATS_TABLE      = "sandbox.tgcore_mesa_equity.tb_inadimplencia_fisica_financiamento"
-ESTRUTURAL_VIEW  = "sandbox.tgcore_mesa_equity.tb_inadimplencia_fisica_financiamento"
+MENSAL_VIEW        = "sandbox.tgcore_mesa_equity.painel_carteira_mensal"
+TOTAL_VIEW         = "sandbox.tgcore_mesa_equity.painel_carteira_total"
+STATS_TABLE        = "sandbox.tgcore_mesa_equity.painel_carteira_indicadores"
+ESTRUTURAL_VIEW    = "sandbox.tgcore_mesa_equity.painel_carteira_indicadores"
+AGING_DET_TABLE    = "sandbox.tgcore_mesa_equity.painel_aging_detalhado"
 
 CACHE_TTL = 300  # segundos (5 minutos)
 
 # Cache em memória: guarda o DataFrame completo de cada view
 _cache = {
-    "mensal":       {"data": None, "timestamp": 0},
-    "total":        {"data": None, "timestamp": 0},
-    "estatisticas": {"data": None, "timestamp": 0},
-    "estrutural":   {"data": None, "timestamp": 0},
+    "mensal":          {"data": None, "timestamp": 0},
+    "total":           {"data": None, "timestamp": 0},
+    "estatisticas":    {"data": None, "timestamp": 0},
+    "estrutural":      {"data": None, "timestamp": 0},
 }
 
 
@@ -195,6 +196,59 @@ def get_dados_estrutural(
         df = df[df["cluster"] == cluster]
     if empreendimento:
         df = df[df["nome_empreendimento"] == empreendimento]
+    return _df_para_lista(df)
+
+
+def get_aging_detalhado(project_id: str = None, competencia: str = None) -> list:
+    """
+    Consulta por project_id e filtra pela competencia correta em Python.
+    - Se competencia foi passada pelo frontend, usa ela (ou a mais próxima disponível).
+    - Se não foi, usa a MAX(competencia) disponível na tabela.
+    Evita subqueries SQL que podem causar problema no ODBC do Databricks.
+    """
+    if not project_id:
+        return []
+
+    pid_safe = str(project_id).replace("'", "''")
+
+    query = f"SELECT * FROM {AGING_DET_TABLE} WHERE project_id = '{pid_safe}'"
+
+    try:
+        conn = get_connection()
+        df = pd.read_sql(query, conn)
+        conn.close()
+    except Exception as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Erro ao consultar aging detalhado: {str(e)}"
+        )
+
+    if df.empty:
+        return []
+
+    df = _tratar_tipos(df)
+
+    # Descobre a coluna de competencia na tabela (pode ter nome variado)
+    comp_col = next(
+        (c for c in df.columns if c.lower() in ("competencia", "data_competencia", "snapshot_date", "data_referencia")),
+        None
+    )
+
+    if comp_col:
+        if competencia:
+            # Tenta bater com a competencia exata (primeiros 10 chars = YYYY-MM-DD)
+            comp_prefix = str(competencia)[:10]
+            df_comp = df[df[comp_col].astype(str).str[:10] == comp_prefix]
+            # Se não encontrar exata, usa a mais recente disponível
+            if df_comp.empty:
+                max_comp = df[comp_col].astype(str).max()
+                df_comp = df[df[comp_col].astype(str) == max_comp]
+            df = df_comp
+        else:
+            # Sem competencia informada: usa a mais recente
+            max_comp = df[comp_col].astype(str).max()
+            df = df[df[comp_col].astype(str) == max_comp]
+
     return _df_para_lista(df)
 
 

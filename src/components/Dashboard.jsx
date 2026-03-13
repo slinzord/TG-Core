@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef } from 'react'
+import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
 import { clsx } from 'clsx'
 import {
   BarChart,
@@ -16,6 +16,7 @@ import {
 } from 'recharts'
 import { MetricCards } from './MetricCards'
 import { formatarData, formatarPercentual } from '../utils/dataUtils'
+import { getAgingDetalhado } from '../services/dashboardService'
 
 const BRAND = {
   blueDeep: '#002055',
@@ -330,6 +331,211 @@ function TierBadge({ tier }) {
   )
 }
 
+// ── Aging Detalhado: accordion por faixa → clientes ──────────────────────────
+
+// Ordem de severidade das faixas de aging
+const AGING_BUCKET_ORDER = ['1-30','0-30','31-60','61-90','91-120','121-180','121+','181+','180+','>180','>120','>90']
+
+const AGING_BUCKET_STYLE = {
+  '0-30':    { pill: 'bg-amber-50   text-amber-700  border-amber-200',  header: 'bg-amber-50/60',   dot: '#f59e0b' },
+  '1-30':    { pill: 'bg-amber-50   text-amber-700  border-amber-200',  header: 'bg-amber-50/60',   dot: '#f59e0b' },
+  '31-60':   { pill: 'bg-orange-50  text-orange-700 border-orange-200', header: 'bg-orange-50/50',  dot: '#f97316' },
+  '61-90':   { pill: 'bg-red-50     text-red-600    border-red-200',    header: 'bg-red-50/50',     dot: '#ef4444' },
+  '91-120':  { pill: 'bg-red-100    text-red-700    border-red-300',    header: 'bg-red-100/50',    dot: '#dc2626' },
+  '121-180': { pill: 'bg-red-200    text-red-800    border-red-400',    header: 'bg-red-100/60',    dot: '#b91c1c' },
+  '121+':    { pill: 'bg-red-200    text-red-800    border-red-400',    header: 'bg-red-100/60',    dot: '#b91c1c' },
+  '181+':    { pill: 'bg-rose-200   text-rose-900   border-rose-400',   header: 'bg-rose-100/60',   dot: '#9f1239' },
+  '180+':    { pill: 'bg-rose-200   text-rose-900   border-rose-400',   header: 'bg-rose-100/60',   dot: '#9f1239' },
+  default:   { pill: 'bg-slate-100  text-slate-600  border-slate-200',  header: 'bg-slate-50',      dot: '#94a3b8' },
+}
+
+// Storytelling: quem → o que comprou → como está pagando → exposição financeira → status
+const AGING_CLIENT_COLS = [
+  // ── Quem é o cliente ──
+  { keys: ['person_name','nome_cliente','cliente','nome'],                                     label: 'Cliente',          fmt: 'text',   align: 'left',  bold: true  },
+  { keys: ['units_descriptions','unit_description','descricao_unidade','unidade','unit'],      label: 'Unidade',          fmt: 'text',   align: 'left'               },
+  { keys: ['sale_date','data_venda','data_contrato','data_inicio'],                            label: 'Data Venda',       fmt: 'data',   align: 'left'               },
+  { keys: ['sale_id','id_venda','contrato','contract_id','sale_code'],                         label: 'ID Venda',         fmt: 'text',   align: 'left'               },
+  // ── Situação das parcelas ──
+  { keys: ['total_installments','qtd_parcelas','num_installments','installments_total'],       label: 'Parcelas',         fmt: 'numero', align: 'right'              },
+  { keys: ['paid_installments','installments_paid','parcelas_pagas','qtd_pagas'],              label: 'Pagas',            fmt: 'numero', align: 'right'              },
+  { keys: ['number_overdue','numer_overdue','parcelas_atraso','overdue_installments'],         label: 'Parcelas Atraso',  fmt: 'numero', align: 'right', hl: 'red'   },
+  // ── Exposição financeira ──
+  { keys: ['sale_total_amount','valor_total','valor_contrato','total_amount'],                 label: 'Valor Contrato',   fmt: 'moeda',  align: 'right'              },
+  { keys: ['total_amount_received','valor_recebido','received_amount'],                        label: 'Recebido',         fmt: 'moeda',  align: 'right', hl: 'green' },
+  { keys: ['total_amount_due','valor_em_atraso','due_amount','amount_due','total_due'],        label: 'Em Atraso (R$)',   fmt: 'moeda',  align: 'right', hl: 'red'   },
+  { keys: ['total_amount_receivable','a_receber','receivable_amount','saldo_a_receber'],       label: 'A Receber',        fmt: 'moeda',  align: 'right'              },
+  // ── Status ──
+  { keys: ['flag','status','situacao','status_contrato'],                                      label: 'Status',           fmt: 'flag',   align: 'center'             },
+]
+
+function _findDbKey(row, keys) {
+  for (const k of keys) {
+    const found = Object.keys(row).find(c => c.toLowerCase() === k.toLowerCase())
+    if (found) return found
+  }
+  return null
+}
+
+function _getVal(row, keys) {
+  const key = _findDbKey(row, keys)
+  return key ? row[key] : null
+}
+
+function _agingBucketOf(row) {
+  return _getVal(row, ['aging','faixa_aging','bucket_aging','faixa']) ?? 'Sem Faixa'
+}
+
+function _sortBuckets(buckets) {
+  return [...buckets].sort((a, b) => {
+    const ia = AGING_BUCKET_ORDER.indexOf(a)
+    const ib = AGING_BUCKET_ORDER.indexOf(b)
+    if (ia !== -1 && ib !== -1) return ia - ib
+    if (ia !== -1) return -1
+    if (ib !== -1) return 1
+    return a.localeCompare(b)
+  })
+}
+
+function _fmtCell(value, fmt) {
+  if (value == null || value === '') return <span className="text-slate-300 text-[11px]">–</span>
+  if (fmt === 'moeda') return <span className="tabular-nums">{formatarMoeda(value)}</span>
+  if (fmt === 'numero') return <span className="tabular-nums">{typeof value === 'number' ? value.toLocaleString('pt-BR') : value}</span>
+  if (fmt === 'data') {
+    const s = String(value).slice(0, 10)
+    return (!s || s === 'None') ? <span className="text-slate-300 text-[11px]">–</span> : s
+  }
+  if (fmt === 'flag') {
+    const label = String(value)
+    const upper = label.toUpperCase()
+    const cls = upper.includes('DISTRAT') ? 'bg-slate-100 text-slate-500 border-slate-200'
+      : upper.includes('CANCEL')          ? 'bg-slate-100 text-slate-500 border-slate-200'
+      : upper.includes('ATIV')            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+      : 'bg-blue-50 text-blue-600 border-blue-200'
+    return <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold border ${cls}`}>{label}</span>
+  }
+  return <span className="text-[11px]">{String(value)}</span>
+}
+
+function AgingDetalhadoTable({ data }) {
+  const [openBucket, setOpenBucket] = useState(null)
+  if (!data?.length) return null
+
+  const sampleRow = data[0]
+
+  // Descobre quais colunas existem no retorno real do banco
+  const activeCols = AGING_CLIENT_COLS
+    .map(def => ({ ...def, dbKey: _findDbKey(sampleRow, def.keys) }))
+    .filter(c => c.dbKey !== null)
+
+  // Chaves para os totais do cabeçalho de cada faixa
+  const dueKey      = _findDbKey(sampleRow, ['total_amount_due','valor_em_atraso','due_amount','amount_due','total_due'])
+  const receivedKey = _findDbKey(sampleRow, ['total_amount_received','valor_recebido','received_amount'])
+
+  // Agrupamento por faixa
+  const groups = {}
+  data.forEach(row => {
+    const b = _agingBucketOf(row)
+    if (!groups[b]) groups[b] = []
+    groups[b].push(row)
+  })
+  const sortedBuckets = _sortBuckets(Object.keys(groups))
+
+  return (
+    <div className="divide-y divide-slate-100">
+      {sortedBuckets.map(bucket => {
+        const rows    = groups[bucket]
+        const isOpen  = openBucket === bucket
+        const style   = AGING_BUCKET_STYLE[bucket] ?? AGING_BUCKET_STYLE.default
+        const totalDue      = dueKey      ? rows.reduce((s, r) => s + (Number(r[dueKey])      || 0), 0) : null
+        const totalReceived = receivedKey ? rows.reduce((s, r) => s + (Number(r[receivedKey]) || 0), 0) : null
+
+        return (
+          <div key={bucket}>
+
+            {/* ── Cabeçalho da faixa (clicável) ── */}
+            <button
+              onClick={() => setOpenBucket(isOpen ? null : bucket)}
+              className={`w-full flex items-center gap-3 px-4 py-3 text-left cursor-pointer border-none transition-colors ${isOpen ? style.header : 'bg-white hover:bg-slate-50/70'}`}
+            >
+              {/* Dot de cor */}
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: style.dot }} />
+
+              {/* Pill faixa */}
+              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${style.pill} shrink-0 min-w-[68px] justify-center`}>
+                {bucket}
+              </span>
+
+              {/* Contagem */}
+              <span className="text-[12px] font-semibold text-slate-700">
+                {rows.length} {rows.length === 1 ? 'cliente' : 'clientes'}
+              </span>
+
+              {totalDue != null && (
+                <>
+                  <span className="text-slate-200 select-none">·</span>
+                  <span className="text-[12px] font-semibold text-red-600">{formatarMoeda(totalDue)} em atraso</span>
+                </>
+              )}
+              {totalReceived != null && (
+                <>
+                  <span className="text-slate-200 select-none">·</span>
+                  <span className="text-[11px] text-slate-400">{formatarMoeda(totalReceived)} recebido</span>
+                </>
+              )}
+
+              {/* Chevron */}
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none"
+                className={`ml-auto shrink-0 transition-transform duration-200 text-slate-400 ${isOpen ? 'rotate-90' : ''}`}>
+                <path d="M4.5 2L8.5 6L4.5 10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+
+            {/* ── Tabela de clientes da faixa ── */}
+            {isOpen && (
+              <div className="border-t border-slate-100 overflow-x-auto" style={{ animation: 'agingFadeIn 0.12s ease-out' }}>
+                <table className="w-full border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100/70 sticky top-0 z-10">
+                      {activeCols.map(col => (
+                        <th key={col.dbKey}
+                          className={`px-3 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-[0.5px] whitespace-nowrap text-${col.align}`}>
+                          {col.label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row, idx) => (
+                      <tr key={idx}
+                        className={idx % 2 === 0 ? 'bg-white hover:bg-blue-50/30' : 'bg-slate-50/50 hover:bg-blue-50/30'}
+                        style={{ transition: 'background 0.08s' }}>
+                        {activeCols.map(col => {
+                          const val = row[col.dbKey]
+                          const extra = col.hl === 'red'   && val > 0  ? 'text-red-600 font-semibold'
+                                      : col.hl === 'green'             ? 'text-emerald-700'
+                                      : col.bold                       ? 'font-semibold text-slate-800'
+                                      : 'text-slate-600'
+                          return (
+                            <td key={col.dbKey}
+                              className={`px-3 py-2.5 text-[11px] whitespace-nowrap text-${col.align} ${extra}`}>
+                              {_fmtCell(val, col.fmt)}
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function Dashboard({ data }) {
   const { dadosBrutos, dadosEstruturaisBrutos, metricas, handlers, filtros } = data
 
@@ -385,6 +591,52 @@ export function Dashboard({ data }) {
   // Alternância global: 'acum' = inadimplência acumulada (padrão) | 'mes' = inadimplência mensal
   const [modoVis, setModoVis] = useState('acum')
 
+  // ── Drill-down: Aging Detalhado por Empreendimento ────────────────────────
+  const [agingDrilldownEmp, setAgingDrilldownEmp]             = useState(null)
+  const [agingDrilldownProjectId, setAgingDrilldownProjectId] = useState(null)
+  const [agingDrilldownData, setAgingDrilldownData]           = useState([])
+  const [agingDrilldownLoading, setAgingDrilldownLoading]     = useState(false)
+  const [agingDrilldownError, setAgingDrilldownError]         = useState(null)
+  const agingPanelRef = useRef(null)
+
+  const handleAgingDrilldown = useCallback(async (empNome, projectId, competencia) => {
+    if (agingDrilldownEmp === empNome) {
+      setAgingDrilldownEmp(null)
+      setAgingDrilldownProjectId(null)
+      setAgingDrilldownData([])
+      return
+    }
+    console.log('[AgingDrilldown] emp:', empNome, '| project_id:', projectId, '| competencia:', competencia)
+
+    setAgingDrilldownEmp(empNome)
+    setAgingDrilldownProjectId(projectId)
+    setAgingDrilldownData([])
+    setAgingDrilldownLoading(true)
+    setAgingDrilldownError(null)
+
+    if (!projectId) {
+      setAgingDrilldownLoading(false)
+      setAgingDrilldownError('project_id não encontrado neste empreendimento. Verifique se a coluna project_id existe em tb_inadimplencia_fisica_financiamento.')
+      return
+    }
+
+    try {
+      const result = await getAgingDetalhado(projectId, competencia)
+      setAgingDrilldownData(result)
+    } catch (err) {
+      setAgingDrilldownError(err.message || 'Erro ao carregar dados')
+    } finally {
+      setAgingDrilldownLoading(false)
+    }
+  }, [agingDrilldownEmp])
+
+  // Scroll suave até o painel quando ele abre
+  useEffect(() => {
+    if (agingDrilldownEmp && agingPanelRef.current) {
+      setTimeout(() => agingPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80)
+    }
+  }, [agingDrilldownEmp])
+
   // Nomes dos campos que variam conforme modoVis — usados em todos os cálculos de gráficos/tabela
   const fValor    = modoVis === 'acum' ? 'inadimplencia_acumulada_valor' : 'inadimplencia_mes_valor'
   const fBase     = modoVis === 'acum' ? 'vencimento_acumulado_base'     : 'vencimento_mes_base'
@@ -421,6 +673,7 @@ export function Dashboard({ data }) {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        if (agingDrilldownEmp) { setAgingDrilldownEmp(null); setAgingDrilldownData([]); return }
         if (filtros.tipologias.length > 0) handlers.toggleTipologia(null, false)
         if (filtros.empreendimentos.length > 0) handlers.toggleEmpreendimento(null, false)
         if (localGestorSel.length > 0) {
@@ -432,7 +685,7 @@ export function Dashboard({ data }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [filtros.tipologias, filtros.empreendimentos, localGestorSel, localTierSel, handlers])
+  }, [filtros.tipologias, filtros.empreendimentos, localGestorSel, localTierSel, handlers, agingDrilldownEmp])
 
   const estruturalBase = useMemo(() => {
     return dadosEstruturais.filter((r) => {
@@ -668,6 +921,8 @@ export function Dashboard({ data }) {
       const u12 = ord.slice(-12)
       return {
         nome,
+        projectId:   ult?.project_id ?? null,
+        competencia: ult?.competencia ?? null,
         tipologia: tipologiaOf(ult),
         gestor: ult?.gestor || '-',
         mediaU12m: media(u12.map((r) => asPct(r[fU12m] ?? r[fPct]))),
@@ -1320,7 +1575,27 @@ export function Dashboard({ data }) {
                         className="cursor-pointer accent-blue-600 w-3.5 h-3.5"
                       />
                     </td>
-                    <td className="px-3 py-2 text-[12px] font-semibold text-slate-700">{row.nome}</td>
+                    <td className="px-3 py-2">
+                      <button
+                        onClick={() => handleAgingDrilldown(row.nome, row.projectId, metricas?.competenciaUltimo)}
+                        className={clsx(
+                          'flex items-center gap-1.5 text-[12px] font-semibold text-left cursor-pointer group bg-transparent border-none p-0',
+                          agingDrilldownEmp === row.nome ? 'text-blue-700' : 'text-slate-700 hover:text-blue-600'
+                        )}
+                        title="Ver clientes inadimplentes"
+                      >
+                        <span>{row.nome}</span>
+                        <svg
+                          width="9" height="9" viewBox="0 0 9 9" fill="none"
+                          className={clsx(
+                            'shrink-0 transition-transform duration-200',
+                            agingDrilldownEmp === row.nome ? 'rotate-90 text-blue-500' : 'text-slate-300 group-hover:text-blue-400'
+                          )}
+                        >
+                          <path d="M2.5 1.5L6.5 4.5L2.5 7.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </button>
+                    </td>
                     <td className="px-3 py-2 text-[12px] text-slate-600">{row.tipologia}</td>
                     <td className="px-3 py-2 text-[12px] text-slate-600">{row.gestor}</td>
                     <td className="px-3 py-2 text-[12px] text-right text-slate-700">{formatarPercentual(row.mediaU12m)}</td>
@@ -1335,6 +1610,63 @@ export function Dashboard({ data }) {
             </table>
           </div>
         </div>
+
+        {/* ── Drill-down: Aging Detalhado ──────────────────────────────────── */}
+        {agingDrilldownEmp && (
+          <div
+            ref={agingPanelRef}
+            className="mt-3 bg-white border border-blue-200 rounded-xl shadow-sm overflow-hidden"
+            style={{ animation: 'agingFadeIn 0.15s ease-out' }}
+          >
+            <style>{`@keyframes agingFadeIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}`}</style>
+
+            {/* Cabeçalho do painel */}
+            <div className="px-4 py-3 bg-gradient-to-r from-blue-50 to-white border-b border-blue-100 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-slate-400 text-[10px] font-bold uppercase tracking-[0.6px] m-0">
+                  Aging Detalhado · Clientes Inadimplentes
+                </p>
+                <p className="text-[13px] font-bold text-slate-800 mt-0.5 truncate">{agingDrilldownEmp}</p>
+                <p className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                  project_id: <span className={agingDrilldownProjectId ? 'text-blue-600' : 'text-red-400 font-bold'}>{String(agingDrilldownProjectId ?? 'null — não encontrado!')}</span>
+                </p>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                {!agingDrilldownLoading && agingDrilldownData.length > 0 && (
+                  <span className="text-[10px] text-slate-400">{agingDrilldownData.length} cliente{agingDrilldownData.length !== 1 ? 's' : ''}</span>
+                )}
+                <span className="text-[10px] text-slate-300">ESC para fechar</span>
+                <button
+                  onClick={() => { setAgingDrilldownEmp(null); setAgingDrilldownData([]) }}
+                  className="w-6 h-6 flex items-center justify-center rounded-md hover:bg-blue-100 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer border-none bg-transparent"
+                  title="Fechar (ESC)"
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                    <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {/* Conteúdo */}
+            {agingDrilldownLoading ? (
+              <div className="p-8 text-center">
+                <div className="inline-block w-5 h-5 border-2 border-blue-200 border-t-blue-500 rounded-full animate-spin" />
+                <p className="text-[11px] text-slate-400 mt-2">Carregando clientes...</p>
+              </div>
+            ) : agingDrilldownError ? (
+              <div className="p-6 text-center">
+                <p className="text-[12px] text-red-400">{agingDrilldownError}</p>
+              </div>
+            ) : agingDrilldownData.length === 0 ? (
+              <div className="p-6 text-center">
+                <p className="text-[12px] text-slate-400">Nenhum cliente encontrado para este empreendimento.</p>
+              </div>
+            ) : (
+              <AgingDetalhadoTable data={agingDrilldownData} />
+            )}
+          </div>
+        )}
 
         <div className="mt-5 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
           {/* ── Cabeçalho ── */}

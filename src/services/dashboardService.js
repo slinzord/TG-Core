@@ -29,3 +29,13 @@ export async function getEstruturalDesempenho() {
   if (!res.ok) throw new Error('Erro ao buscar dados estruturais')
   return res.json()
 }
+
+export async function getAgingDetalhado(projectId, competencia) {
+  const params = new URLSearchParams()
+  if (projectId != null) params.append('project_id', projectId)
+  if (competencia)       params.append('competencia', competencia)
+  const query = params.toString() ? `?${params.toString()}` : ''
+  const res = await fetch(`${BASE_URL}/api/dashboard/aging-detalhado${query}`)
+  if (!res.ok) throw new Error('Erro ao buscar aging detalhado')
+  return res.json()
+}

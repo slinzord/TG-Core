@@ -94,6 +94,18 @@ def analise(payload: dict):
     return {**resultado, "fonte": "claude" if usa_ia else "template"}
 
 
+@router.get("/aging-detalhado")
+def aging_detalhado(
+    project_id:  Optional[str] = Query(None, description="Filtrar por project_id do empreendimento"),
+    competencia: Optional[str] = Query(None, description="Competência (YYYY-MM-DD) para bater com a tabela de empreendimentos"),
+):
+    """
+    Retorna os clientes inadimplentes de um empreendimento (painel_aging_detalhado).
+    Filtra por project_id e competencia para bater com os valores exibidos na tabela de empreendimentos.
+    """
+    return dashboard_service.get_aging_detalhado(project_id=project_id, competencia=competencia)
+
+
 @router.post("/cache/limpar")
 def limpar_cache():
     """
