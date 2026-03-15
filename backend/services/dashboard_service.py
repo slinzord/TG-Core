@@ -1,19 +1,59 @@
 import time
 import math
+import threading
+import os
 import pandas as pd
 from fastapi import HTTPException
 from db.connection import get_connection
+
+
+def _read_sql_timeout(query: str, conn, timeout_sec: int = 90):
+    """Executa pd.read_sql em uma thread separada com timeout."""
+    result = [None]
+    error  = [None]
+
+    def run():
+        try:
+            result[0] = pd.read_sql(query, conn)
+        except Exception as e:
+            error[0] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout=timeout_sec)
+
+    if t.is_alive():
+        try:
+            conn.cancel()  # interrompe a query no driver ODBC
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=503,
+            detail=f"Query excedeu {timeout_sec}s: {query[:120]}"
+        )
+    if error[0] is not None:
+        raise error[0]
+    return result[0]
 
 
 # ──────────────────────────────────────────────
 # Configuração das views e cache
 # ──────────────────────────────────────────────
 
-MENSAL_VIEW        = "sandbox.tgcore_mesa_equity.painel_carteira_mensal"
-TOTAL_VIEW         = "sandbox.tgcore_mesa_equity.painel_carteira_total"
-STATS_TABLE        = "sandbox.tgcore_mesa_equity.painel_carteira_indicadores"
-ESTRUTURAL_VIEW    = "sandbox.tgcore_mesa_equity.painel_carteira_indicadores"
-AGING_DET_TABLE    = "sandbox.tgcore_mesa_equity.painel_aging_detalhado"
+def _env_table(env_key: str, default_value: str) -> str:
+    """Permite trocar a fonte da tabela/view via .env sem alterar código."""
+    value = os.getenv(env_key, "").strip()
+    return value or default_value
+
+
+MENSAL_VIEW        = _env_table("DASHBOARD_MENSAL_VIEW",     "sandbox.tgcore_mesa_equity.painel_carteira_mensal")
+TOTAL_VIEW         = _env_table("DASHBOARD_TOTAL_VIEW",      "sandbox.tgcore_mesa_equity.vw_carteira_total")
+STATS_TABLE        = _env_table("DASHBOARD_STATS_TABLE",     "sandbox.tgcore_mesa_equity.painel_carteira_indicadores")
+ESTRUTURAL_VIEW    = _env_table("DASHBOARD_ESTRUTURAL_VIEW", "sandbox.tgcore_mesa_equity.painel_inadimplencia_execv1")
+AGING_DET_TABLE    = _env_table("DASHBOARD_AGING_TABLE",     "sandbox.tgcore_mesa_equity.painel_aging_detalhado")
+MENSAL_FALLBACK_VIEW = "sandbox.tgcore_mesa_equity.vw_carteira_mensal"
+MENSAL_PANEL_TIMEOUT_SEC = int(_env_table("DASHBOARD_MENSAL_TIMEOUT_SEC", "12"))
+_mensal_panel_schema_ok = None
 
 CACHE_TTL = 300  # segundos (5 minutos)
 
@@ -38,7 +78,7 @@ def _cache_valido(key: str) -> bool:
     )
 
 
-def _carregar_view(view_name: str, cache_key: str) -> pd.DataFrame:
+def _carregar_view(view_name: str, cache_key: str, timeout_sec: int = 90) -> pd.DataFrame:
     """
     Retorna o DataFrame da view.
     Se o cache for válido, usa ele. Caso contrário, consulta o Databricks.
@@ -48,8 +88,10 @@ def _carregar_view(view_name: str, cache_key: str) -> pd.DataFrame:
 
     try:
         conn = get_connection()
-        df = pd.read_sql(f"SELECT * FROM {view_name}", conn)
+        df = _read_sql_timeout(f"SELECT * FROM {view_name}", conn, timeout_sec=timeout_sec)
         conn.close()
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=503,
@@ -89,6 +131,66 @@ def _tratar_tipos(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _serie(df: pd.DataFrame, col: str, default=0):
+    """Retorna a coluna se existir; caso contrário, uma série com valor default."""
+    if col in df.columns:
+        return df[col]
+    return pd.Series([default] * len(df), index=df.index)
+
+
+def _normalizar_schema_mensal(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Normaliza painel_carteira_mensal -> schema esperado pelo frontend.
+    Se a fonte já estiver no schema antigo (vw_carteira_mensal), não altera.
+    """
+    if "competencia" in df.columns and "vencido_mensal" in df.columns:
+        return df
+
+    # Layout novo do painel (nomes em inglês)
+    if "reference_date" in df.columns and "receivable_monthly" in df.columns:
+        out = pd.DataFrame({
+            "competencia": _serie(df, "reference_date", None),
+            "snapshot_date": _serie(df, "snapshot_date", None),
+            "project_id": _serie(df, "project_id", None),
+            "nome_empreendimento": _serie(df, "company_description", None),
+            "gestor": _serie(df, "gestor", None),
+            "tipologia": _serie(df, "tipologia", None),
+            "holding": _serie(df, "holding", None),
+            "cluster": _serie(df, "cluster", None),
+            "tipo_registro": _serie(df, "tipo_registro", "historico"),
+            "vencido_mensal": _serie(df, "receivable_monthly", 0),
+            "boletado_mensal": _serie(df, "receivable_monthly_active", 0),
+            "recebido_total_mes": _serie(df, "received_total_monthly", 0),
+            "recebido_em_dia_mes": _serie(df, "received_on_time_monthly", 0),
+            "pct_adimplencia_mes": _serie(df, "perc_compliant_month", None),
+            "recebido_antecipado": _serie(df, "received_in_advance_monthly", 0),
+            "antecipado_meses_anteriores": _serie(df, "received_in_previous_months", 0),
+            "recebido_do_futuro": _serie(df, "received_from_future", 0),
+            "recebido_distratos": _serie(df, "received_canceled_monthly", 0),
+            "recebido_recuperacao": _serie(df, "received_recovery_monthly", 0),
+            "inadimplencia_mes": _serie(df, "delinquency_amount_monthly", 0),
+            "pct_inadimplencia_mes": _serie(df, "perc_delinquency_month", None),
+            "vencimento_acumulado": _serie(df, "accumulated_receivable", 0),
+            "recebido_total_acumulado": _serie(df, "accumulated_received_total", 0),
+            "recebido_em_dia_acumulado": _serie(df, "accumulated_received_on_time", 0),
+            "recebido_antecipado_acumulado": _serie(df, "accumulated_received_in_advance", 0),
+            "recebido_recuperacao_acumulado": _serie(df, "accumulated_received_recovery", 0),
+            "recebido_distratos_acumulado": _serie(df, "accumulated_received_canceled", 0),
+            "inadimplencia_acumulada": _serie(df, "accumulated_delinquency_amount", 0),
+            "vencimento_ativo_acumulado": _serie(df, "accumulated_receivable_active", 0),
+        })
+
+        den_acum = out["vencimento_acumulado"]
+        den_ativo = out["vencimento_ativo_acumulado"]
+        out["pct_inadimplencia_acumulada"] = out["inadimplencia_acumulada"] / den_acum
+        out["pct_inadimplencia_acumulada_ativa"] = out["inadimplencia_acumulada"] / den_ativo
+        out.loc[(den_acum == 0) | den_acum.isna(), "pct_inadimplencia_acumulada"] = None
+        out.loc[(den_ativo == 0) | den_ativo.isna(), "pct_inadimplencia_acumulada_ativa"] = None
+        return out
+
+    return df
+
+
 def _aplicar_filtros(
     df: pd.DataFrame,
     tipologia: str = None,
@@ -109,6 +211,43 @@ def _aplicar_filtros(
     if empreendimento:
         df = df[df["nome_empreendimento"] == empreendimento]
     return df
+
+
+def _carregar_mensal_normalizado() -> pd.DataFrame:
+    """
+    Carrega a fonte mensal configurada.
+    Se a fonte 'painel_carteira_mensal' exceder timeout, usa vw_carteira_mensal como fallback.
+    """
+    global _mensal_panel_schema_ok
+
+    def painel_schema_compativel() -> bool:
+        global _mensal_panel_schema_ok
+        if _mensal_panel_schema_ok is not None:
+            return _mensal_panel_schema_ok
+        try:
+            conn = get_connection()
+            probe = _read_sql_timeout(f"SELECT * FROM {MENSAL_VIEW} LIMIT 1", conn, timeout_sec=8)
+            conn.close()
+            cols = {c.lower() for c in probe.columns}
+            _mensal_panel_schema_ok = ("competencia" in cols and "vencido_mensal" in cols)
+        except Exception:
+            _mensal_panel_schema_ok = False
+        return _mensal_panel_schema_ok
+
+    try:
+        if "painel_carteira_mensal" in MENSAL_VIEW.lower():
+            if painel_schema_compativel():
+                df = _carregar_view(MENSAL_VIEW, "mensal", timeout_sec=MENSAL_PANEL_TIMEOUT_SEC)
+            else:
+                df = _carregar_view(MENSAL_FALLBACK_VIEW, "mensal")
+        else:
+            df = _carregar_view(MENSAL_VIEW, "mensal")
+    except HTTPException:
+        if "painel_carteira_mensal" in MENSAL_VIEW.lower():
+            df = _carregar_view(MENSAL_FALLBACK_VIEW, "mensal")
+        else:
+            raise
+    return _normalizar_schema_mensal(df)
 
 
 def _df_para_lista(df: pd.DataFrame) -> list:
@@ -144,7 +283,7 @@ def get_dados_mensal(
     gestor: str = None,
     empreendimento: str = None,
 ) -> list:
-    df = _carregar_view(MENSAL_VIEW, "mensal")
+    df = _carregar_mensal_normalizado()
     df = _aplicar_filtros(df, tipologia, holding, cluster, gestor, empreendimento)
     return _df_para_lista(df)
 
@@ -166,7 +305,7 @@ def get_filtros_disponiveis() -> dict:
     Retorna os valores únicos disponíveis para cada filtro.
     O React usa isso para popular os dropdowns.
     """
-    df = _carregar_view(MENSAL_VIEW, "mensal")
+    df = _carregar_mensal_normalizado()
     return {
         "tipologias":      sorted(df["tipologia"].dropna().unique().tolist()),
         "holdings":        sorted(df["holding"].dropna().unique().tolist()),
@@ -215,8 +354,10 @@ def get_aging_detalhado(project_id: str = None, competencia: str = None) -> list
 
     try:
         conn = get_connection()
-        df = pd.read_sql(query, conn)
+        df = _read_sql_timeout(query, conn, timeout_sec=60)
         conn.close()
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=503,

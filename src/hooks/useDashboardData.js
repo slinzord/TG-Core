@@ -283,6 +283,19 @@ export function useDashboardData() {
     const ultimo = hist[n - 1]
     const penult = n > 1 ? hist[n - 2] : null
 
+    // Datas de referência por base para evitar ambiguidade no "Fechamento" do topo.
+    const competenciaMensalUltimo = ultimo?.competencia ?? null
+    const compsEstrut = (dadosEstruturais || []).map(r => r?.competencia).filter(Boolean).sort()
+    const competenciaEstruturalUltimo = compsEstrut.length ? compsEstrut[compsEstrut.length - 1] : null
+    const competenciaFechamento = (competenciaMensalUltimo && competenciaEstruturalUltimo)
+      ? (competenciaMensalUltimo <= competenciaEstruturalUltimo ? competenciaMensalUltimo : competenciaEstruturalUltimo)
+      : (competenciaMensalUltimo || competenciaEstruturalUltimo || null)
+    const fechamentoDefasado = Boolean(
+      competenciaMensalUltimo &&
+      competenciaEstruturalUltimo &&
+      competenciaMensalUltimo !== competenciaEstruturalUltimo
+    )
+
     const delta = (a, b) => (a != null && b != null && b !== 0) ? ((a - b) / b) * 100 : null
 
     // ── Breakdown por ano (histórico) ──────────────────────────────────────
@@ -470,7 +483,11 @@ export function useDashboardData() {
       yoyInadimplencia:       delta(inadim,                             refYoY?.pct_inadimplencia_acumulada),
       yoyEficiencia:          delta(eficiencia,                         eficienciaYoY),
       porAno,
+      competenciaFechamento,
       competenciaUltimo:  ultimo.competencia,
+      competenciaUltimoMensal: competenciaMensalUltimo,
+      competenciaUltimoEstrutural: competenciaEstruturalUltimo,
+      fechamentoDefasado,
       competenciaAnterior: penult?.competencia ?? null,
         competenciaYoY:     refYoY?.competencia ?? null,
       nMeses:             n,

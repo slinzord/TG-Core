@@ -1209,7 +1209,14 @@ export function Dashboard({ data }) {
               {metricas?.competenciaUltimo && (
                 <div className="px-4 py-2 bg-slate-100 rounded-lg border border-slate-200 text-right">
                   <div className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.6px]">Fechamento</div>
-                  <div className="text-slate-900 text-lg font-extrabold tracking-tight">{formatarData(metricas.competenciaUltimo)}</div>
+                  <div className="text-slate-900 text-lg font-extrabold tracking-tight">
+                    {formatarData(metricas.competenciaFechamento || metricas.competenciaUltimo)}
+                  </div>
+                  {metricas?.fechamentoDefasado && (
+                    <div className="mt-1 text-[9px] text-slate-500 font-semibold leading-tight">
+                      Mensal: {formatarData(metricas.competenciaUltimoMensal)} · Estrutural: {formatarData(metricas.competenciaUltimoEstrutural)}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

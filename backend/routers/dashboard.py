@@ -71,8 +71,8 @@ def estrutural(
     empreendimento: Optional[str] = Query(None, description="Filtrar por empreendimento"),
 ):
     """
-    Retorna dados da vw_inadimplencia_estrutural_exec.
-    Contém rankings, tiers, tendências e médias históricas por empreendimento.
+    Retorna dados estruturais executivos (rankings, tiers, tendências e médias).
+    A fonte é configurável via variável de ambiente no backend.
     """
     return dashboard_service.get_dados_estrutural(
         vertical=vertical,
