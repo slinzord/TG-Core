@@ -363,7 +363,7 @@ const AGING_CLIENT_COLS = [
   // ── Exposição financeira ──
   { keys: ['sale_total_amount','valor_total','valor_contrato','total_amount'],                 label: 'Valor Contrato',   fmt: 'moeda',  align: 'right'              },
   { keys: ['total_amount_received','valor_recebido','received_amount'],                        label: 'Recebido',         fmt: 'moeda',  align: 'right', hl: 'green' },
-  { keys: ['total_amount_due','valor_em_atraso','due_amount','amount_due','total_due'],        label: 'Em Atraso (R$)',   fmt: 'moeda',  align: 'right', hl: 'red'   },
+  { keys: ['total_amount_due_sem_financiamento','total_amount_due','valor_em_atraso','due_amount','amount_due','total_due'], label: 'Em Atraso (R$)', fmt: 'moeda', align: 'right', hl: 'red' },
   { keys: ['total_amount_receivable','a_receber','receivable_amount','saldo_a_receber'],       label: 'A Receber',        fmt: 'moeda',  align: 'right'              },
   // ── Status ──
   { keys: ['flag','status','situacao','status_contrato'],                                      label: 'Status',           fmt: 'flag',   align: 'center'             },
@@ -429,7 +429,7 @@ function AgingDetalhadoTable({ data }) {
     .filter(c => c.dbKey !== null)
 
   // Chaves para os totais do cabeçalho de cada faixa
-  const dueKey      = _findDbKey(sampleRow, ['total_amount_due','valor_em_atraso','due_amount','amount_due','total_due'])
+  const dueKey      = _findDbKey(sampleRow, ['total_amount_due_sem_financiamento','total_amount_due','valor_em_atraso','due_amount','amount_due','total_due'])
   const receivedKey = _findDbKey(sampleRow, ['total_amount_received','valor_recebido','received_amount'])
 
   // Agrupamento por faixa
@@ -594,6 +594,7 @@ export function Dashboard({ data }) {
   // ── Drill-down: Aging Detalhado por Empreendimento ────────────────────────
   const [agingDrilldownEmp, setAgingDrilldownEmp]             = useState(null)
   const [agingDrilldownProjectId, setAgingDrilldownProjectId] = useState(null)
+  const [agingDrilldownComp, setAgingDrilldownComp]           = useState(null)
   const [agingDrilldownData, setAgingDrilldownData]           = useState([])
   const [agingDrilldownLoading, setAgingDrilldownLoading]     = useState(false)
   const [agingDrilldownError, setAgingDrilldownError]         = useState(null)
@@ -603,6 +604,7 @@ export function Dashboard({ data }) {
     if (agingDrilldownEmp === empNome) {
       setAgingDrilldownEmp(null)
       setAgingDrilldownProjectId(null)
+      setAgingDrilldownComp(null)
       setAgingDrilldownData([])
       return
     }
@@ -610,6 +612,7 @@ export function Dashboard({ data }) {
 
     setAgingDrilldownEmp(empNome)
     setAgingDrilldownProjectId(projectId)
+    setAgingDrilldownComp(competencia || null)
     setAgingDrilldownData([])
     setAgingDrilldownLoading(true)
     setAgingDrilldownError(null)
@@ -673,7 +676,13 @@ export function Dashboard({ data }) {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
-        if (agingDrilldownEmp) { setAgingDrilldownEmp(null); setAgingDrilldownData([]); return }
+        if (agingDrilldownEmp) {
+          setAgingDrilldownEmp(null)
+          setAgingDrilldownProjectId(null)
+          setAgingDrilldownComp(null)
+          setAgingDrilldownData([])
+          return
+        }
         if (filtros.tipologias.length > 0) handlers.toggleTipologia(null, false)
         if (filtros.empreendimentos.length > 0) handlers.toggleEmpreendimento(null, false)
         if (localGestorSel.length > 0) {
@@ -1181,6 +1190,7 @@ export function Dashboard({ data }) {
       setAnaliseLoading(false)
     }
   }
+  const competenciaReferenciaDash = metricas?.competenciaReferenciaDashboard || metricas?.competenciaFechamento || metricas?.competenciaUltimo
 
   return (
     <div className="text-slate-900 px-8 py-9">
@@ -1206,17 +1216,12 @@ export function Dashboard({ data }) {
                   '✦ Gerar análise'
                 )}
               </button>
-              {metricas?.competenciaUltimo && (
+              {competenciaReferenciaDash && (
                 <div className="px-4 py-2 bg-slate-100 rounded-lg border border-slate-200 text-right">
                   <div className="text-slate-400 text-[9px] font-bold uppercase tracking-[0.6px]">Fechamento</div>
                   <div className="text-slate-900 text-lg font-extrabold tracking-tight">
-                    {formatarData(metricas.competenciaFechamento || metricas.competenciaUltimo)}
+                    {formatarData(competenciaReferenciaDash)}
                   </div>
-                  {metricas?.fechamentoDefasado && (
-                    <div className="mt-1 text-[9px] text-slate-500 font-semibold leading-tight">
-                      Mensal: {formatarData(metricas.competenciaUltimoMensal)} · Estrutural: {formatarData(metricas.competenciaUltimoEstrutural)}
-                    </div>
-                  )}
                 </div>
               )}
             </div>
@@ -1584,7 +1589,7 @@ export function Dashboard({ data }) {
                     </td>
                     <td className="px-3 py-2">
                       <button
-                        onClick={() => handleAgingDrilldown(row.nome, row.projectId, metricas?.competenciaUltimo)}
+                        onClick={() => handleAgingDrilldown(row.nome, row.projectId, competenciaReferenciaDash)}
                         className={clsx(
                           'flex items-center gap-1.5 text-[12px] font-semibold text-left cursor-pointer group bg-transparent border-none p-0',
                           agingDrilldownEmp === row.nome ? 'text-blue-700' : 'text-slate-700 hover:text-blue-600'
@@ -1637,6 +1642,11 @@ export function Dashboard({ data }) {
                 <p className="text-[10px] text-slate-400 mt-0.5 font-mono">
                   project_id: <span className={agingDrilldownProjectId ? 'text-blue-600' : 'text-red-400 font-bold'}>{String(agingDrilldownProjectId ?? 'null — não encontrado!')}</span>
                 </p>
+                {agingDrilldownComp && (
+                  <p className="text-[10px] text-slate-400 mt-0.5">
+                    Competência referência: <span className="text-slate-600 font-semibold">{formatarData(agingDrilldownComp)}</span>
+                  </p>
+                )}
               </div>
               <div className="flex items-center gap-3 shrink-0">
                 {!agingDrilldownLoading && agingDrilldownData.length > 0 && (
@@ -1644,7 +1654,12 @@ export function Dashboard({ data }) {
                 )}
                 <span className="text-[10px] text-slate-300">ESC para fechar</span>
                 <button
-                  onClick={() => { setAgingDrilldownEmp(null); setAgingDrilldownData([]) }}
+                  onClick={() => {
+                    setAgingDrilldownEmp(null)
+                    setAgingDrilldownProjectId(null)
+                    setAgingDrilldownComp(null)
+                    setAgingDrilldownData([])
+                  }}
                   className="w-6 h-6 flex items-center justify-center rounded-md hover:bg-blue-100 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer border-none bg-transparent"
                   title="Fechar (ESC)"
                 >

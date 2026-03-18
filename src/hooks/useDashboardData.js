@@ -283,13 +283,13 @@ export function useDashboardData() {
     const ultimo = hist[n - 1]
     const penult = n > 1 ? hist[n - 2] : null
 
-    // Datas de referência por base para evitar ambiguidade no "Fechamento" do topo.
+    // Data de referência do dashboard:
+    // quando houver base estrutural, ela define o mês de fechamento exibido.
     const competenciaMensalUltimo = ultimo?.competencia ?? null
     const compsEstrut = (dadosEstruturais || []).map(r => r?.competencia).filter(Boolean).sort()
     const competenciaEstruturalUltimo = compsEstrut.length ? compsEstrut[compsEstrut.length - 1] : null
-    const competenciaFechamento = (competenciaMensalUltimo && competenciaEstruturalUltimo)
-      ? (competenciaMensalUltimo <= competenciaEstruturalUltimo ? competenciaMensalUltimo : competenciaEstruturalUltimo)
-      : (competenciaMensalUltimo || competenciaEstruturalUltimo || null)
+    const competenciaReferenciaDashboard = competenciaEstruturalUltimo || competenciaMensalUltimo || null
+    const competenciaFechamento = competenciaReferenciaDashboard
     const fechamentoDefasado = Boolean(
       competenciaMensalUltimo &&
       competenciaEstruturalUltimo &&
@@ -483,6 +483,7 @@ export function useDashboardData() {
       yoyInadimplencia:       delta(inadim,                             refYoY?.pct_inadimplencia_acumulada),
       yoyEficiencia:          delta(eficiencia,                         eficienciaYoY),
       porAno,
+      competenciaReferenciaDashboard,
       competenciaFechamento,
       competenciaUltimo:  ultimo.competencia,
       competenciaUltimoMensal: competenciaMensalUltimo,
@@ -599,6 +600,9 @@ export function useDashboardData() {
 
     return {
       ...baseMetricas,
+      competenciaReferenciaDashboard:     ultE.comp ?? baseMetricas.competenciaReferenciaDashboard,
+      competenciaFechamento:             ultE.comp ?? baseMetricas.competenciaFechamento,
+      competenciaUltimoEstrutural:       ultE.comp ?? baseMetricas.competenciaUltimoEstrutural,
       inadimplenciaAcumulada:           ultE.val    ?? baseMetricas.inadimplenciaAcumulada,
       inadimplenciaMes:                 ultE.valMes ?? baseMetricas.inadimplenciaMes,
       inadimplenciaAbsolutaAcumulada:   sumAcumPorComp[ultE.comp] ?? baseMetricas.inadimplenciaAbsolutaAcumulada,

@@ -341,7 +341,7 @@ def get_dados_estrutural(
 def get_aging_detalhado(project_id: str = None, competencia: str = None) -> list:
     """
     Consulta por project_id e filtra pela competencia correta em Python.
-    - Se competencia foi passada pelo frontend, usa ela (ou a mais próxima disponível).
+    - Se competencia foi passada pelo frontend, usa exatamente ela.
     - Se não foi, usa a MAX(competencia) disponível na tabela.
     Evita subqueries SQL que podem causar problema no ODBC do Databricks.
     """
@@ -369,22 +369,21 @@ def get_aging_detalhado(project_id: str = None, competencia: str = None) -> list
 
     df = _tratar_tipos(df)
 
-    # Descobre a coluna de competencia na tabela (pode ter nome variado)
-    comp_col = next(
-        (c for c in df.columns if c.lower() in ("competencia", "data_competencia", "snapshot_date", "data_referencia")),
-        None
-    )
+    # Descobre a coluna de competencia com prioridade semântica:
+    # 1) competencia/data_referencia (mês de negócio)
+    # 2) snapshot_date (fallback técnico quando não houver competência explícita)
+    cols_lower_map = {c.lower(): c for c in df.columns}
+    comp_col = None
+    for pref in ("competencia", "data_competencia", "data_referencia", "reference_date", "snapshot_date"):
+        if pref in cols_lower_map:
+            comp_col = cols_lower_map[pref]
+            break
 
     if comp_col:
         if competencia:
-            # Tenta bater com a competencia exata (primeiros 10 chars = YYYY-MM-DD)
+            # Bate com a competencia exata (primeiros 10 chars = YYYY-MM-DD).
             comp_prefix = str(competencia)[:10]
-            df_comp = df[df[comp_col].astype(str).str[:10] == comp_prefix]
-            # Se não encontrar exata, usa a mais recente disponível
-            if df_comp.empty:
-                max_comp = df[comp_col].astype(str).max()
-                df_comp = df[df[comp_col].astype(str) == max_comp]
-            df = df_comp
+            df = df[df[comp_col].astype(str).str[:10] == comp_prefix]
         else:
             # Sem competencia informada: usa a mais recente
             max_comp = df[comp_col].astype(str).max()
